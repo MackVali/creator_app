@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Dumbbell, Droplet, Menu, Plus, Table2 } from "lucide-react";
 import { Icon } from "@iconify/react";
 import TopNavAvatar from "./TopNavAvatar";
+import LevelNavIndicator from "./LevelNavIndicator";
 import { useProfile } from "@/lib/hooks/useProfile";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1232,20 +1233,21 @@ export default function TopNav() {
         </div>
 
 
-        <span className="font-semibold" data-testid="username">
-          {profile?.username || userEmail || "Guest"}
-        </span>
+        <div className="min-w-0 flex-1" aria-hidden="true" />
         <div className="flex items-center gap-3">
-          <AppCartQuickView
-            cartItems={items}
-            itemCount={itemCount}
-            subtotal={subtotal}
-            open={isCartQuickViewOpen}
-            onOpenChange={setIsCartQuickViewOpen}
-            onCheckout={handleQuickViewCheckout}
-            onClearCart={clearCart}
-            isCheckoutDisabled={checkoutState.status === "loading"}
-          />
+          {itemCount > 0 ? (
+            <AppCartQuickView
+              cartItems={items}
+              itemCount={itemCount}
+              subtotal={subtotal}
+              open={isCartQuickViewOpen}
+              onOpenChange={setIsCartQuickViewOpen}
+              onCheckout={handleQuickViewCheckout}
+              onClearCart={clearCart}
+              isCheckoutDisabled={checkoutState.status === "loading"}
+            />
+          ) : null}
+          {pathname === "/dashboard" ? <LevelNavIndicator userId={userId} /> : null}
           <TopNavAvatar profile={profile} userId={userId} />
         </div>
       </nav>
