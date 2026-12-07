@@ -17,7 +17,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import clsx from "clsx";
-import { Check, MoreVertical, Plus, X } from "lucide-react";
+import { Check, ChevronDown, MoreVertical, Plus, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   DndContext,
@@ -156,8 +156,6 @@ const routineDrawerNewHabitMotion = {
   },
 } as const;
 
-const routineHabitCompletedSurfaceClass =
-  "shimmer-border-complete focus-pomo-start-glint isolate z-0 border-green-900/45 bg-[linear-gradient(155deg,rgba(34,197,94,0.94)_0%,rgba(22,163,74,0.97)_48%,rgba(21,128,61,0.98)_100%)] text-white ring-1 ring-green-900/45 shadow-[0_22px_38px_rgba(0,0,0,0.34),0_9px_18px_rgba(3,83,45,0.22),inset_0_1px_0_rgba(255,255,255,0.045),inset_0_-2px_8px_rgba(0,0,0,0.11),inset_0_0_0_1px_rgba(0,0,0,0.08)] outline outline-1 outline-green-900/40";
 
 type RoutineUpdateQuery = {
   update: (payload: { name: string; icon?: string | null }) => {
@@ -275,6 +273,7 @@ function normalizeRoutineHabitStreakDays(value: number | null | undefined) {
 function RoutineHabitRowBody({
   habit,
   onHabitCompletionToggle,
+  onToggleHabit,
   onDoubleClick,
   onClickCapture,
   onPointerDown,
@@ -292,6 +291,7 @@ function RoutineHabitRowBody({
   onHabitCompletionToggle?: (
     habitId: string
   ) => boolean | void | Promise<boolean | void>;
+  onToggleHabit?: (habit: RelatedRoutineCardHabit) => void;
   onDoubleClick: (
     event: MouseEvent<HTMLDivElement>,
     habit: RelatedRoutineCardHabit
@@ -326,10 +326,10 @@ function RoutineHabitRowBody({
     >
       <div
         className={clsx(
-          "relative flex w-full min-w-0 select-none items-center gap-2 overflow-hidden rounded-lg border px-2 py-1.5 text-left text-white transition hover:border-white/18 hover:bg-white/[0.04] sm:gap-2.5 sm:rounded-xl sm:px-2.5 sm:py-2",
+          "relative flex min-h-[34px] w-full min-w-0 select-none items-center gap-1.5 overflow-hidden rounded-md border px-1.5 py-1 text-left text-white transition sm:min-h-[36px] sm:gap-2 sm:px-2",
           habit.completed
-            ? routineHabitCompletedSurfaceClass
-            : "border-white/8 bg-[linear-gradient(180deg,rgba(66,66,66,0.18)_0%,rgba(28,28,28,0.74)_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
+            ? "border-emerald-50/20 bg-emerald-950/18 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+            : "border-white/8 bg-[linear-gradient(180deg,rgba(66,66,66,0.18)_0%,rgba(28,28,28,0.74)_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-white/18 hover:bg-white/[0.04]",
           habit.pending ? "pointer-events-none opacity-75 brightness-95" : null,
           onHabitCompletionToggle && !habit.pending ? "cursor-pointer" : null,
           isDragging ? "shadow-2xl" : null
@@ -376,18 +376,49 @@ function RoutineHabitRowBody({
         onContextMenu={(event) => event.preventDefault()}
         onDragStart={(event) => event.preventDefault()}
       >
-        {dragHandle}
-        <span
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={Boolean(habit.completed)}
+          aria-label={`Mark ${habit.name} ${habit.completed ? "incomplete" : "complete"}`}
+          disabled={!onToggleHabit || Boolean(habit.pending)}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+          onTouchStart={(event) => event.stopPropagation()}
+          onTouchEnd={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!habit.pending) onToggleHabit?.(habit);
+          }}
           className={clsx(
-            "min-w-0 flex-1 truncate text-[12px] font-medium leading-tight sm:text-[13px]",
-            habit.completed ? "text-emerald-50" : "text-white/84"
+            "relative z-[2] box-border flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full border p-0 transition",
+            habit.completed
+              ? "border-emerald-200/45 bg-emerald-500 text-white"
+              : "border-white/25 bg-black/20 text-transparent",
+            habit.pending ? "cursor-wait opacity-60" : "cursor-pointer"
           )}
         >
-          {habit.name}
-        </span>
+          {habit.completed ? <Check className="h-3 w-3 stroke-[2.8]" /> : null}
+        </button>
+        {dragHandle}
+        <div className="flex min-w-0 flex-1 flex-col justify-center gap-px">
+          <span
+            className={clsx(
+              "truncate text-[13px] font-semibold leading-tight sm:text-[14px]",
+              habit.completed ? "text-emerald-50" : "text-white/84"
+            )}
+          >
+            {habit.name}
+          </span>
+          <span className="truncate text-[10px] font-normal leading-none text-white/40">
+            {habit.completed ? "Completed" : habit.dueLabel || "Habit"}
+          </span>
+        </div>
         {showStreakBadge ? (
           <span
-            className="pointer-events-none flex shrink-0 items-center gap-0.5 rounded-full bg-white/10 px-1.5 py-[2px] text-[10px] font-semibold leading-tight text-amber-100"
+            className="pointer-events-none flex shrink-0 items-center gap-0.5 rounded-full border border-white/8 bg-white/[0.03] px-1 py-px text-[9px] font-semibold leading-tight text-amber-100"
             aria-label={`${streakDays} habit streak`}
           >
             <FlameEmber
@@ -413,6 +444,7 @@ function DraggableRoutineHabitRow({
   habit,
   fallbackIcon,
   onHabitCompletionToggle,
+  onToggleHabit,
   onDoubleClick,
   onClickCapture,
   onPointerDown,
@@ -427,6 +459,7 @@ function DraggableRoutineHabitRow({
   onHabitCompletionToggle?: (
     habitId: string
   ) => boolean | void | Promise<boolean | void>;
+  onToggleHabit?: (habit: RelatedRoutineCardHabit) => void;
   onDoubleClick: (
     event: MouseEvent<HTMLDivElement>,
     habit: RelatedRoutineCardHabit
@@ -458,6 +491,7 @@ function DraggableRoutineHabitRow({
     <RoutineHabitRowBody
       habit={habit}
       onHabitCompletionToggle={onHabitCompletionToggle}
+      onToggleHabit={onToggleHabit}
       onDoubleClick={onDoubleClick}
       onClickCapture={onClickCapture}
       onPointerDown={onPointerDown}
@@ -476,7 +510,7 @@ function DraggableRoutineHabitRow({
       }}
       dragHandle={
         <span
-          className="flex h-7 w-7 shrink-0 touch-none cursor-grab items-center justify-center rounded-lg border border-white/12 bg-black/35 text-white/82 shadow-[inset_0_-1px_0_rgba(255,255,255,0.05)] transition active:cursor-grabbing sm:h-8 sm:w-8"
+          className="flex h-[18px] w-[18px] shrink-0 touch-none cursor-grab items-center justify-center text-[14px] leading-none opacity-65 grayscale active:cursor-grabbing"
           {...attributes}
           {...listeners}
           data-routine-habit-drag-handle="true"
@@ -500,6 +534,7 @@ function StaticRoutineHabitRow({
   habit,
   fallbackIcon,
   onHabitCompletionToggle,
+  onToggleHabit,
   onDoubleClick,
   onClickCapture,
   onPointerDown,
@@ -514,6 +549,7 @@ function StaticRoutineHabitRow({
   onHabitCompletionToggle?: (
     habitId: string
   ) => boolean | void | Promise<boolean | void>;
+  onToggleHabit?: (habit: RelatedRoutineCardHabit) => void;
   onDoubleClick: (
     event: MouseEvent<HTMLDivElement>,
     habit: RelatedRoutineCardHabit
@@ -536,6 +572,7 @@ function StaticRoutineHabitRow({
     <RoutineHabitRowBody
       habit={habit}
       onHabitCompletionToggle={onHabitCompletionToggle}
+      onToggleHabit={onToggleHabit}
       onDoubleClick={onDoubleClick}
       onClickCapture={onClickCapture}
       onPointerDown={onPointerDown}
@@ -545,7 +582,7 @@ function StaticRoutineHabitRow({
       onPointerLeave={onPointerLeave}
       onTouchEnd={onTouchEnd}
       dragHandle={
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-black/35 text-white/82 shadow-[inset_0_-1px_0_rgba(255,255,255,0.05)] transition sm:h-8 sm:w-8">
+        <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[14px] leading-none opacity-65 grayscale">
           {habit.skillIcon || fallbackIcon}
         </span>
       }
@@ -573,13 +610,13 @@ function AddHabitButton({
         event.stopPropagation();
         onAddHabit(routine);
       }}
-      className="relative flex w-full items-center gap-2 rounded-lg border border-white/8 bg-[linear-gradient(180deg,rgba(66,66,66,0.18)_0%,rgba(28,28,28,0.74)_100%)] px-2 py-1.5 text-left text-white transition shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-white/18 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:cursor-not-allowed disabled:opacity-50 sm:gap-2.5 sm:rounded-xl sm:px-2.5 sm:py-2"
+      className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-md px-2 text-left text-white/45 transition hover:bg-white/[0.035] hover:text-white/68 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/18 disabled:cursor-not-allowed disabled:opacity-40"
     >
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-white/80 shadow-[inset_0_-1px_0_rgba(255,255,255,0.05)] sm:h-8 sm:w-8">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/18 bg-white/[0.025]">
         <Plus aria-hidden="true" className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
       </span>
       <span className="min-w-0 flex-1 truncate text-[12px] font-medium leading-tight text-white/84 sm:text-[13px]">
-        ADD HABIT
+        Add habit
       </span>
     </button>
   );
@@ -622,6 +659,9 @@ export function RelatedRoutineCard({
   >(new Map());
   const bottomPinnedHabitIdsRef = useRef<Set<string>>(new Set());
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const routineHeaderLongPressTimerRef =
+    useRef<ReturnType<typeof setTimeout> | null>(null);
+  const routineHeaderLongPressTriggeredRef = useRef(false);
   const isSmall = density === "small";
   const routineName = routine.name?.trim() || "Untitled routine";
   const routineIcon = routine.icon?.trim() || DEFAULT_ROUTINE_ICON;
@@ -658,6 +698,9 @@ export function RelatedRoutineCard({
   }, [restoreOpen]);
 
   const habitCount = routineHabits.length;
+  const completedHabitCount = localHabits.filter((habit) => habit.completed).length;
+  const routineProgress =
+    habitCount > 0 ? Math.round((completedHabitCount / habitCount) * 100) : 0;
   const labelIcon = displayRoutineIcon || DEFAULT_ROUTINE_ICON;
   const habitCountLabel = `${habitCount} ${habitCount === 1 ? "habit" : "habits"}`;
   const isMobile =
@@ -987,7 +1030,7 @@ export function RelatedRoutineCard({
   }, [isEditingRoutine, routine.icon, routine.name]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || areaHubCompact) return;
 
     const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -1003,7 +1046,7 @@ export function RelatedRoutineCard({
       document.body.style.overflow = originalOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [open]);
+  }, [areaHubCompact, open]);
 
   useEffect(() => {
     if (!open || hasCompletedHabits) return;
@@ -1057,6 +1100,39 @@ export function RelatedRoutineCard({
     setIsActionsMenuOpen(false);
     setIsEditingRoutine(true);
   }, [displayRoutineIcon, displayRoutineName]);
+
+  const cancelRoutineHeaderLongPress = useCallback(() => {
+    if (routineHeaderLongPressTimerRef.current) {
+      clearTimeout(routineHeaderLongPressTimerRef.current);
+      routineHeaderLongPressTimerRef.current = null;
+    }
+  }, []);
+
+  const handleRoutineHeaderPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (
+        (event.pointerType === "mouse" && event.button !== 0) ||
+        isEditingRoutine
+      ) return;
+
+      cancelRoutineHeaderLongPress();
+      routineHeaderLongPressTriggeredRef.current = false;
+      routineHeaderLongPressTimerRef.current = setTimeout(() => {
+        routineHeaderLongPressTimerRef.current = null;
+        routineHeaderLongPressTriggeredRef.current = true;
+        setShowCompletedHabits(false);
+        openRoutineEditForm();
+        setOpen(true);
+        void hapticLongPress();
+      }, 550);
+    },
+    [cancelRoutineHeaderLongPress, isEditingRoutine, openRoutineEditForm]
+  );
+
+  useEffect(
+    () => () => cancelRoutineHeaderLongPress(),
+    [cancelRoutineHeaderLongPress]
+  );
 
   const handleSaveRoutineDetails = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
@@ -1366,37 +1442,17 @@ export function RelatedRoutineCard({
     [toggleHabitCompletionFromRoutine]
   );
 
-  const popup =
-    mounted && open
-      ? createPortal(
-          <>
-            <button
-              type="button"
-              className={`fixed inset-0 z-[60] ${
-                isMobile ? "bg-black/70" : "bg-black/50"
-              }`}
-              aria-label="Close routine habits overlay"
-          onClick={() => setOpen(false)}
-            />
-            <div
-              className={`fixed inset-0 z-[70] flex items-center justify-center ${
-                isMobile ? "px-4 py-10" : "px-6 py-12"
-              }`}
-              onClick={() => setOpen(false)}
-            >
-              <div
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby={headingId}
-                onClick={(event) => event.stopPropagation()}
-                className={clsx(
-                  "w-full overflow-hidden rounded-2xl border border-white/10 bg-[#07080A]/95 text-white/90 shadow-[0_25px_50px_-20px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.05)]",
-                  isMobile ? "max-w-sm" : "max-w-xl"
-                )}
-                style={{ maxWidth: computedMaxWidth }}
-              >
-                <div className="flex max-h-[calc(100vh-3rem)] flex-col sm:max-h-[calc(100vh-6rem)]">
-                  <div className="px-5 py-4">
+  const routinePanel = (
+    <div
+      className={clsx(
+        "flex flex-col",
+        areaHubCompact
+          ? "max-h-[min(70vh,32rem)]"
+          : "max-h-[calc(100vh-3rem)] sm:max-h-[calc(100vh-6rem)]"
+      )}
+    >
+                  {(!areaHubCompact || isEditingRoutine) ? (
+                    <div className={areaHubCompact ? "px-2 py-2" : "px-5 py-4"}>
                     {isEditingRoutine ? (
                       <form
                         className="min-w-0"
@@ -1474,6 +1530,7 @@ export function RelatedRoutineCard({
                       </form>
                     ) : (
                       <div className="flex items-start justify-between gap-2 sm:gap-4">
+                        {!areaHubCompact ? (
                         <div className="flex min-w-0 flex-1 items-start gap-2 sm:gap-3">
                           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base font-semibold text-white sm:h-9 sm:w-9 sm:text-lg">
                             {labelIcon}
@@ -1490,6 +1547,7 @@ export function RelatedRoutineCard({
                             </p>
                           </div>
                         </div>
+                        ) : null}
                         <div className="flex shrink-0 items-center gap-1">
                           <div ref={actionsMenuRef} className="relative">
                             <button
@@ -1533,6 +1591,7 @@ export function RelatedRoutineCard({
                       </div>
                     )}
                   </div>
+                  ) : null}
 
                   <div className="flex min-h-0 flex-1 flex-col px-3 pb-4 sm:px-5">
                     <div
@@ -1633,6 +1692,7 @@ export function RelatedRoutineCard({
                                         <DraggableRoutineHabitRow
                                           habit={displayedHabit}
                                           fallbackIcon={fallbackIcon}
+                                          onToggleHabit={toggleHabitCompletionFromRoutine}
                                           onHabitCompletionToggle={
                                             onHabitCompletionToggle
                                           }
@@ -1722,6 +1782,7 @@ export function RelatedRoutineCard({
                                         key={habit.id}
                                         habit={habit}
                                         fallbackIcon={fallbackIcon}
+                                        onToggleHabit={toggleHabitCompletionFromRoutine}
                                         onHabitCompletionToggle={
                                           onHabitCompletionToggle
                                         }
@@ -1762,7 +1823,7 @@ export function RelatedRoutineCard({
                       )}
                     </div>
                     {onAddHabit ? (
-                      <div className="mt-1.5 shrink-0 sm:mt-2">
+                      <div className={areaHubCompact ? "shrink-0 pt-0.5" : "mt-1.5 shrink-0 sm:mt-2"}>
                         <AddHabitButton
                           routine={routine}
                           onAddHabit={onAddHabit}
@@ -1771,6 +1832,53 @@ export function RelatedRoutineCard({
                     ) : null}
                   </div>
                 </div>
+  );
+
+  const popup = areaHubCompact ? (
+    <AnimatePresence initial={false}>
+      {open ? (
+        <motion.div
+          key="routine-inline-dropdown"
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0, y: -4 }}
+          animate={{ opacity: 1, height: "auto", y: 0 }}
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0, y: -4 }}
+          transition={prefersReducedMotion ? { duration: 0.12 } : routineDrawerRowTransition}
+          className="overflow-hidden rounded-xl border border-white/8 bg-[#090A0C] shadow-[0_12px_30px_rgba(0,0,0,0.3)]"
+          aria-labelledby={headingId}
+        >
+          <div className="border-t border-white/8">{routinePanel}</div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  ) : mounted && open
+        ? createPortal(
+          <>
+            <button
+              type="button"
+              className={`fixed inset-0 z-[60] ${
+                isMobile ? "bg-black/70" : "bg-black/50"
+              }`}
+              aria-label="Close routine habits overlay"
+          onClick={() => setOpen(false)}
+            />
+            <div
+              className={`fixed inset-0 z-[70] flex items-center justify-center ${
+                isMobile ? "px-4 py-10" : "px-6 py-12"
+              }`}
+              onClick={() => setOpen(false)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={headingId}
+                onClick={(event) => event.stopPropagation()}
+                className={clsx(
+                  "w-full overflow-hidden rounded-2xl border border-white/10 bg-[#07080A]/95 text-white/90 shadow-[0_25px_50px_-20px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.05)]",
+                  isMobile ? "max-w-sm" : "max-w-xl"
+                )}
+                style={{ maxWidth: computedMaxWidth }}
+              >
+                  {routinePanel}
               </div>
             </div>
           </>,
@@ -1782,10 +1890,9 @@ export function RelatedRoutineCard({
     <>
       <div
         className={clsx(
-          "goal-card group relative flex w-full transform-gpu overflow-hidden text-white transition duration-200 select-none",
           areaHubCompact
-            ? "h-[48px] min-h-[48px] flex-row rounded-[8px] border border-yellow-400/50 bg-[linear-gradient(135deg,rgba(61,45,8,0.78)_0%,rgba(31,27,17,0.96)_46%,rgba(14,15,17,0.98)_100%)] px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_8px_16px_-14px_rgba(0,0,0,0.9)]"
-            : "shimmer-border aspect-[5/6] flex-col border-2 border-yellow-400 shadow-[0_10px_26px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.06)] hover:-translate-y-0.5",
+            ? "group relative w-full overflow-hidden min-h-[48px] rounded-[8px] border border-white/[0.055] bg-[#090A0D]/95 px-2 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.02)] transition-colors hover:bg-[#101116]"
+            : "goal-card group relative flex w-full transform-gpu overflow-hidden text-white transition duration-200 select-none shimmer-border aspect-[5/6] flex-col border-2 border-yellow-400 shadow-[0_10px_26px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.06)] hover:-translate-y-0.5",
           areaHubCompact
             ? null
             : isSmall
@@ -1794,66 +1901,143 @@ export function RelatedRoutineCard({
         )}
         title={`${displayRoutineName} routine`}
       >
-        <div className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[radial-gradient(120%_70%_at_50%_0%,rgba(255,255,255,0.10),transparent_60%)] [mask-image:linear-gradient(to_bottom,black,transparent_70%)]" />
+        {!areaHubCompact ? (
+          <div className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[radial-gradient(120%_70%_at_50%_0%,rgba(255,255,255,0.10),transparent_60%)] [mask-image:linear-gradient(to_bottom,black,transparent_70%)]" />
+        ) : null}
         <button
           type="button"
           className={clsx(
             "relative z-[2] flex h-full min-w-0 flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300/50",
             areaHubCompact
-              ? "flex-row items-center gap-1.5 text-left focus-visible:ring-white/25"
+              ? "w-full flex-row items-center gap-1.5 text-left focus-visible:ring-white/25"
               : "flex-col items-center gap-1 text-center"
           )}
           aria-expanded={open}
-          aria-label={`${displayRoutineName}. Routine with ${habitCount} ${
-            habitCount === 1 ? "habit" : "habits"
-          }.`}
-          onClick={() => {
+          aria-label={
+            areaHubCompact
+              ? `${displayRoutineName}. ${completedHabitCount} of ${habitCount} habits complete.`
+              : `${displayRoutineName}. Routine with ${habitCount} ${
+                  habitCount === 1 ? "habit" : "habits"
+                }.`
+          }
+          onPointerDown={
+            areaHubCompact ? handleRoutineHeaderPointerDown : undefined
+          }
+          onPointerUp={
+            areaHubCompact ? cancelRoutineHeaderLongPress : undefined
+          }
+          onPointerCancel={
+            areaHubCompact ? cancelRoutineHeaderLongPress : undefined
+          }
+          onPointerLeave={
+            areaHubCompact ? cancelRoutineHeaderLongPress : undefined
+          }
+          onContextMenu={(event) => {
+            if (areaHubCompact) event.preventDefault();
+          }}
+          onClick={(event) => {
+            if (
+              areaHubCompact &&
+              routineHeaderLongPressTriggeredRef.current
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              routineHeaderLongPressTriggeredRef.current = false;
+              return;
+            }
             setIsActionsMenuOpen(false);
             setShowCompletedHabits(false);
-            setOpen(true);
+            setOpen((current) => !current);
           }}
         >
-          <div
-            className={clsx(
-              "flex shrink-0 items-center justify-center border border-white/10 bg-white/5 font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
-              areaHubCompact
-                ? "h-6 w-6 rounded-md text-[13px]"
-                : isSmall
-                  ? "h-7 w-7 rounded-xl text-[11px]"
-                  : "h-9 w-9 rounded-xl text-base"
-            )}
-          >
-            {labelIcon}
-          </div>
-          <h3
-            className={clsx(
-              "font-semibold",
-              areaHubCompact
-                ? "min-w-0 flex-1 truncate px-0 text-left text-[13.5px] font-semibold leading-tight text-zinc-100/88 sm:text-[14px]"
-                : clsx(
-                    "max-w-full break-words px-1 text-center leading-snug",
-                    isSmall
-                      ? "line-clamp-2 text-[8px]"
-                      : "line-clamp-2 text-[9px]"
-                  )
-            )}
-            title={displayRoutineName}
-            style={{ hyphens: areaHubCompact ? "none" : "auto" }}
-          >
-            {displayRoutineName}
-          </h3>
-          <div
-            className={clsx(
-              areaHubCompact
-                ? "shrink-0 whitespace-nowrap text-[9px] font-semibold uppercase tracking-[0.06em] text-yellow-100/60"
-                : clsx(
-                    "text-white/60",
-                    isSmall ? "text-[7px]" : "text-[8px]"
-                  )
-            )}
-          >
-            {habitCountLabel}
-          </div>
+          {areaHubCompact ? (
+            <>
+              <div
+                className="relative grid h-[22px] w-[22px] shrink-0 place-items-center"
+                aria-label={`${routineProgress}% complete`}
+              >
+                <svg
+                  className="-rotate-90"
+                  width="22"
+                  height="22"
+                  viewBox="0 0 22 22"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="11"
+                    cy="11"
+                    r="10.5"
+                    fill="none"
+                    stroke="rgba(255,255,255,0.25)"
+                    strokeWidth="1"
+                  />
+                  <circle
+                    cx="11"
+                    cy="11"
+                    r="10.5"
+                    fill="none"
+                    stroke="#10b981"
+                    strokeWidth="1"
+                    strokeLinecap="round"
+                    strokeDasharray={2 * Math.PI * 10.5}
+                    strokeDashoffset={
+                      2 * Math.PI * 10.5 * (1 - routineProgress / 100)
+                    }
+                  />
+                </svg>
+              </div>
+              <div
+                className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[14px] leading-none opacity-65 grayscale"
+                aria-hidden="true"
+              >
+                {labelIcon}
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3
+                  className="truncate text-[13.5px] font-semibold leading-tight text-zinc-100/88 sm:text-[14px]"
+                  title={displayRoutineName}
+                >
+                  {displayRoutineName}
+                </h3>
+                <p className="mt-px text-[10px] font-normal leading-none text-white/38">
+                  {habitCountLabel}
+                </p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex shrink-0 items-center justify-center font-semibold text-white">
+                {labelIcon}
+              </div>
+              <h3
+                className={clsx(
+                  "font-semibold max-w-full break-words px-1 text-center leading-snug",
+                  isSmall ? "line-clamp-2 text-[8px]" : "line-clamp-2 text-[9px]"
+                )}
+                title={displayRoutineName}
+                style={{ hyphens: "auto" }}
+              >
+                {displayRoutineName}
+              </h3>
+              <div className={clsx("text-white/60", isSmall ? "text-[7px]" : "text-[8px]")}>
+                {habitCountLabel}
+              </div>
+            </>
+          )}
+          {areaHubCompact ? (
+            <>
+              <span className="min-w-[1.75rem] text-right text-[12.5px] font-medium tabular-nums text-white/58">
+                {routineProgress}%
+              </span>
+              <ChevronDown
+                aria-hidden="true"
+                className={clsx(
+                  "h-3.5 w-3.5 shrink-0 text-white/35 transition-transform duration-200",
+                  open ? "rotate-180" : null
+                )}
+              />
+            </>
+          ) : null}
         </button>
       </div>
       {popup}

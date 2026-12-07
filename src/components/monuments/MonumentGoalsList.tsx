@@ -2609,6 +2609,7 @@ export function MonumentGoalsList({
   const activeViewLoading =
     monumentView === "roadmap" ? roadmapGridLoading : goalsGridLoading;
   const [goals, setGoals] = useState<Goal[]>([]);
+  const manualGoalCompletionPendingRef = useRef(new Set<string>());
   const [goalCampaignCards, setGoalCampaignCards] = useState<
     GoalCampaignCardData[]
   >([]);
@@ -4966,8 +4967,10 @@ export function MonumentGoalsList({
 
   const handleManualGoalComplete = useCallback(
     async (goal: Goal, sourceRect?: DOMRect | null) => {
+      if (manualGoalCompletionPendingRef.current.has(goal.id)) return false;
       const supabase = getSupabaseBrowser();
       if (!supabase) return false;
+      manualGoalCompletionPendingRef.current.add(goal.id);
       const completedAt = new Date().toISOString();
 
       const applyCompletedStatus = (currentGoal: Goal): Goal =>
@@ -4979,6 +4982,11 @@ export function MonumentGoalsList({
               progress: 100,
             }
           : currentGoal;
+
+      setGoals((prev) => prev.map(applyCompletedStatus));
+      setRoadmapOpenGoal((current) =>
+        current?.id === goal.id ? applyCompletedStatus(current) : current
+      );
 
       try {
         let query = supabase
@@ -5013,11 +5021,12 @@ export function MonumentGoalsList({
           if (rollbackError) {
             console.error("Failed to rollback goal completion after XP failure", rollbackError);
           }
+          setGoals((prev) => prev.map((currentGoal) => currentGoal.id === goal.id ? goal : currentGoal));
+          setRoadmapOpenGoal((current) => current?.id === goal.id ? goal : current);
           toast.error("Goal completion failed", "XP was not awarded.");
           return false;
         }
 
-        setGoals((prev) => prev.map(applyCompletedStatus));
         void hapticLevelUp();
         setRoadmapOpenGoal((current) =>
           current?.id === goal.id ? applyCompletedStatus(current) : current
@@ -5032,9 +5041,13 @@ export function MonumentGoalsList({
         setOpenGoalId((current) => (current === goal.id ? null : current));
         return true;
       } catch (err) {
+        setGoals((prev) => prev.map((currentGoal) => currentGoal.id === goal.id ? goal : currentGoal));
+        setRoadmapOpenGoal((current) => current?.id === goal.id ? goal : current);
         console.error("Failed to manually complete goal:", err);
         toast.error("Goal completion failed", "Try again in a moment.");
         return false;
+      } finally {
+        manualGoalCompletionPendingRef.current.delete(goal.id);
       }
     },
     [holdRecentlyCompletedGoal, resolvedMonumentId, toast, userId]
@@ -5042,8 +5055,10 @@ export function MonumentGoalsList({
 
   const handleManualGoalUndo = useCallback(
     async (goal: Goal) => {
+      if (manualGoalCompletionPendingRef.current.has(goal.id)) return false;
       const supabase = getSupabaseBrowser();
       if (!supabase) return false;
+      manualGoalCompletionPendingRef.current.add(goal.id);
 
       const previousGoal: Goal = {
         ...goal,
@@ -5115,8 +5130,21 @@ export function MonumentGoalsList({
         setRoadmapOpenGoal((current) =>
           current?.id === goal.id ? previousGoal : current
         );
+        try {
+          const { error: restoreError } = await supabase
+            .from("goals")
+            .update({ status: "COMPLETED", active: false })
+            .eq("id", goal.id);
+          if (restoreError) {
+            console.error("Failed to restore completed goal after undo failure", restoreError);
+          }
+        } catch (restoreError) {
+          console.error("Failed to restore completed goal after undo failure", restoreError);
+        }
         toast.error("Goal undo failed", "Try again in a moment.");
         return false;
+      } finally {
+        manualGoalCompletionPendingRef.current.delete(goal.id);
       }
     },
     [decorate, toast, userId]
@@ -5797,13 +5825,9 @@ export function MonumentGoalsList({
         >
           <div className={cn(
             "flex items-center gap-3",
-            isGoalLibraryListView ? "h-8 justify-end" : "justify-between"
+            isGoalLibraryListView ? "h-8 justify-between" : "justify-between"
           )}>
-            <div className={cn("space-y-1", isGoalLibraryListView && "sr-only")}>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-white/35">
-                Goal Library
-              </p>
-            </div>
+            
             <div className="flex items-center gap-2">
               {(
               resolvedSourceType === "area" ||
@@ -6348,6 +6372,7 @@ export function MonumentGoalsList({
             onTaskEditOpen={handleTaskEditOpen}
             onTaskToggleCompletion={handleTaskToggleCompletion}
             onManualComplete={handleManualGoalComplete}
+            onManualUndo={handleManualGoalUndo}
             open={openGoalId === roadmapOpenGoal.id}
             newProjectRevealId={
               newProjectReveal?.goalId === roadmapOpenGoal.id &&
@@ -6569,6 +6594,7 @@ export function MonumentGoalsList({
                 onTaskEditOpen={handleTaskEditOpen}
                 onTaskToggleCompletion={handleTaskToggleCompletion}
                 onManualComplete={handleManualGoalComplete}
+                onManualUndo={handleManualGoalUndo}
                 open
                 newProjectRevealId={
                   newProjectReveal?.goalId === openRoadmapGoalForSection.id &&
@@ -6633,6 +6659,7 @@ export function MonumentGoalsList({
                 onTaskEditOpen={handleTaskEditOpen}
                 onTaskToggleCompletion={handleTaskToggleCompletion}
                 onManualComplete={handleManualGoalComplete}
+                onManualUndo={handleManualGoalUndo}
                 open={openGoalId === goal.id}
                 newProjectRevealId={
                   newProjectReveal?.goalId === goal.id &&
@@ -6665,15 +6692,18 @@ export function MonumentGoalsList({
         )}
       >
         <div className={cn(
-          "flex items-center gap-3",
-          isGoalLibraryListView ? "h-8 justify-end" : "justify-between"
+          "flex items-center justify-between gap-3",
+          isGoalLibraryListView && "h-8"
         )}>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-white/48">
+            GOALS
+          </p>
           <div className={cn("space-y-1", isGoalLibraryListView && "sr-only")}>
             <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-white/35">
               Goal Library
             </p>
           </div>
-          <div className="flex items-center gap-2 justify-between">
+          <div className="flex shrink-0 items-center gap-2">
             {(
               resolvedSourceType === "area" ||
               resolvedSourceType === "monument"

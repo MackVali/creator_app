@@ -811,6 +811,10 @@ function ProjectTasksOnlyRows({
         onTaskPointerCancel={handleTaskPointerCancel}
         onTaskPointerLeave={handleTaskPointerCancel}
         onTaskClick={handleTaskClick}
+        onTaskCheckboxPointerDown={handleTaskPointerDown}
+        goalId={resolvedGoalId}
+        projectId={project.id}
+        onTaskToggleCompletion={resolvedTaskToggleCompletion}
         campaignDrawerXpSource={campaignDrawerXpSource}
       />
     </div>
