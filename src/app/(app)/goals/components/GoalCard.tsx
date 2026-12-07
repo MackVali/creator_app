@@ -123,6 +123,7 @@ interface GoalCardProps {
     goal: Goal,
     sourceRect?: DOMRect | null
   ) => void | boolean | Promise<void | boolean>;
+  onManualUndo?: (goal: Goal) => void | boolean | Promise<void | boolean>;
   newProjectRevealId?: string | null;
   onNewProjectRevealComplete?: (projectId: string) => void;
   suppressDrawerOpenAnimation?: boolean;
@@ -314,6 +315,7 @@ function GoalCardImpl({
   completeWhenProjectsDone = false,
   completionTheme = "auto",
   onManualComplete,
+  onManualUndo,
   sourceCampaignId = null,
 }: GoalCardProps) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -328,6 +330,7 @@ function GoalCardImpl({
   const prefersReducedMotion = useReducedMotion();
   const isDrawerCompactDefault = drawerCompact && variant === "default";
   const defaultCardRef = useRef<HTMLDivElement | null>(null);
+  const manualCompletionPendingRef = useRef(false);
   const drawerCompactDropdownContentRef = useRef<HTMLDivElement | null>(null);
   const latestDrawerCompactDropdownHeightRef = useRef(0);
   const [drawerCompactDropdownHeight, setDrawerCompactDropdownHeight] =
@@ -885,7 +888,35 @@ function GoalCardImpl({
           >
             {isListCompleted ? (
             <span
-              className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-emerald-200/45 bg-emerald-500 text-white shadow-[0_8px_16px_rgba(3,83,45,0.24),inset_0_1px_0_rgba(255,255,255,0.24)]"
+              role={onManualUndo ? "checkbox" : undefined}
+              aria-checked={onManualUndo ? true : undefined}
+              tabIndex={onManualUndo ? 0 : undefined}
+              onPointerDown={(event) => event.stopPropagation()}
+              onPointerUp={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                if (!onManualUndo) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (manualCompletionPendingRef.current) return;
+                manualCompletionPendingRef.current = true;
+                void Promise.resolve(onManualUndo(goal)).then(
+                  () => { manualCompletionPendingRef.current = false; },
+                  () => { manualCompletionPendingRef.current = false; }
+                );
+              }}
+              onKeyDown={(event) => {
+                if (!onManualUndo || (event.key !== "Enter" && event.key !== " ")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (manualCompletionPendingRef.current) return;
+                manualCompletionPendingRef.current = true;
+                void Promise.resolve(onManualUndo(goal)).then(
+                  () => { manualCompletionPendingRef.current = false; },
+                  () => { manualCompletionPendingRef.current = false; }
+                );
+              }}
+              className={`flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-emerald-200/45 bg-emerald-500 text-white shadow-[0_8px_16px_rgba(3,83,45,0.24),inset_0_1px_0_rgba(255,255,255,0.24)] ${onManualUndo ? "cursor-pointer hover:brightness-110 active:scale-95" : ""}`}
               aria-label="Goal completed"
             >
               <svg
@@ -903,13 +934,14 @@ function GoalCardImpl({
             </span>
           ) : isListReadyToComplete ? (
             <span
-              role="button"
               tabIndex={0}
               aria-label={`Complete ${goal.title}`}
               title="Complete goal"
               onPointerDown={(event) => {
                 event.stopPropagation();
               }}
+              onPointerUp={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -917,7 +949,12 @@ function GoalCardImpl({
                 const sourceRect =
                   event.currentTarget.getBoundingClientRect();
 
-                void onManualComplete?.(goal, sourceRect);
+                if (manualCompletionPendingRef.current) return;
+                manualCompletionPendingRef.current = true;
+                void Promise.resolve(onManualComplete?.(goal, sourceRect)).then(
+                  () => { manualCompletionPendingRef.current = false; },
+                  () => { manualCompletionPendingRef.current = false; }
+                );
               }}
               onKeyDown={(event) => {
                 if (event.key !== "Enter" && event.key !== " ") return;
@@ -928,8 +965,15 @@ function GoalCardImpl({
                 const sourceRect =
                   event.currentTarget.getBoundingClientRect();
 
-                void onManualComplete?.(goal, sourceRect);
+                if (manualCompletionPendingRef.current) return;
+                manualCompletionPendingRef.current = true;
+                void Promise.resolve(onManualComplete?.(goal, sourceRect)).then(
+                  () => { manualCompletionPendingRef.current = false; },
+                  () => { manualCompletionPendingRef.current = false; }
+                );
               }}
+              aria-checked={false}
+              role="checkbox"
               className="shrink-0 cursor-pointer rounded-full transition hover:brightness-125 active:scale-95"
             >
               <ProgressRing progress={progress} />
@@ -1956,6 +2000,7 @@ export const GoalCard = memo(GoalCardImpl, (prev, next) => {
     prev.completeWhenProjectsDone === next.completeWhenProjectsDone &&
     prev.completionTheme === next.completionTheme &&
     prev.onManualComplete === next.onManualComplete &&
+    prev.onManualUndo === next.onManualUndo &&
     prev.sourceCampaignId === next.sourceCampaignId
   );
 });

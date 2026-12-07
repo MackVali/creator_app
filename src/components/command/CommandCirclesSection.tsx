@@ -3467,7 +3467,11 @@ function CircleHabitsPanel({
 
   const handleCircleHabitCompletionToggle = useCallback(
     async (habitId: string) => {
-      if (!currentUserId || pendingCircleHabitIds.has(habitId)) {
+      if (
+        !currentUserId ||
+        pendingCircleHabitActionsRef.current.has(habitId) ||
+        pendingCircleHabitIds.has(habitId)
+      ) {
         return;
       }
 

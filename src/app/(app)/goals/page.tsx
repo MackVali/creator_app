@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ArrowRight } from "lucide-react";
@@ -557,6 +557,7 @@ async function syncProjectsAndTasks(
 }
 
 export default function GoalsPage() {
+  const manualGoalCompletionPendingRef = useRef(new Set<string>());
   const router = useRouter();
   const searchParams = useSearchParams();
   const [goals, setGoals] = useState<Goal[]>([]);
@@ -1527,38 +1528,104 @@ export default function GoalsPage() {
   };
 
   const handleManualGoalComplete = async (goal: Goal) => {
+    if (manualGoalCompletionPendingRef.current.has(goal.id)) return false;
+    manualGoalCompletionPendingRef.current.add(goal.id);
     if (goal.projects.some((project) => !isGoalProjectCompleted(project))) {
       void hapticErrorPattern();
+      manualGoalCompletionPendingRef.current.delete(goal.id);
       return;
     }
 
     const supabase = getSupabaseBrowser();
-    if (!supabase) return;
+    if (!supabase) {
+      manualGoalCompletionPendingRef.current.delete(goal.id);
+      return false;
+    }
     const completedAt = new Date().toISOString();
-
-    let query = supabase
-      .from("goals")
-      .update({ status: "COMPLETED", active: false })
-      .eq("id", goal.id);
-
-    if (userId) {
-      query = query.eq("user_id", userId);
-    }
-
-    const { error } = await query;
-    if (error) {
-      throw error;
-    }
-
-    await recordGoalCompletionEvent(goal.id, completedAt);
-    void hapticLevelUp();
-
-    updateGoal({
+    const completedGoal = {
       ...goal,
       active: false,
       status: "COMPLETED",
       progress: 100,
-    });
+    } as Goal;
+    updateGoal(completedGoal);
+
+    try {
+      let query = supabase
+        .from("goals")
+        .update({ status: "COMPLETED", active: false })
+        .eq("id", goal.id);
+
+      if (userId) {
+        query = query.eq("user_id", userId);
+      }
+
+      const { error } = await query;
+      if (error) throw error;
+
+      await recordGoalCompletionEvent(goal.id, completedAt);
+      void hapticLevelUp();
+      return true;
+    } catch (error) {
+      updateGoal(goal);
+      console.error("Failed to complete goal", error);
+      return false;
+    } finally {
+      manualGoalCompletionPendingRef.current.delete(goal.id);
+    }
+  };
+
+  const handleManualGoalUndo = async (goal: Goal) => {
+    if (manualGoalCompletionPendingRef.current.has(goal.id)) return false;
+    manualGoalCompletionPendingRef.current.add(goal.id);
+    const supabase = getSupabaseBrowser();
+    if (!supabase) {
+      manualGoalCompletionPendingRef.current.delete(goal.id);
+      return false;
+    }
+    const reopenedGoal = {
+      ...goal,
+      active: true,
+      status: "ACTIVE",
+      progress: goal.projects.length
+        ? Math.round(
+            (goal.projects.filter(isGoalProjectCompleted).length /
+              goal.projects.length) *
+              100
+          )
+        : 0,
+    } as Goal;
+    updateGoal(reopenedGoal);
+    try {
+      let query = supabase
+        .from("goals")
+        .update({ status: "ACTIVE", active: true })
+        .eq("id", goal.id);
+      if (userId) query = query.eq("user_id", userId);
+      const { error } = await query;
+      if (error) throw error;
+      const response = await fetch("/api/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "undo", sourceType: "GOAL", sourceId: goal.id }),
+      });
+      if (!response.ok) throw new Error("Goal completion undo was rejected");
+      return true;
+    } catch (error) {
+      updateGoal(goal);
+      try {
+        await supabase
+          .from("goals")
+          .update({ status: "COMPLETED", active: false } as never)
+          .eq("id", goal.id);
+      } catch (rollbackError) {
+        console.error("Failed to restore goal after undo failure", rollbackError);
+      }
+      console.error("Failed to undo goal completion", error);
+      return false;
+    } finally {
+      manualGoalCompletionPendingRef.current.delete(goal.id);
+    }
   };
 
   const handleDelete = async (goal: Goal) => {
@@ -1758,6 +1825,7 @@ export default function GoalsPage() {
                       onBoost={() => handleBoost(goal)}
                       onCardClick={() => handleGoalGridCardOpen(goal)}
                       onManualComplete={handleManualGoalComplete}
+                      onManualUndo={handleManualGoalUndo}
                       onProjectUpdated={(projectId, updates) =>
                         handleProjectUpdated(goal.id, projectId, updates)
                       }

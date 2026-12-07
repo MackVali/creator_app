@@ -131,22 +131,13 @@ const RELATED_HABIT_LONG_PRESS_MS = 300;
 const RELATED_HABIT_LONG_PRESS_SUPPRESS_MS = 1_000;
 const RELATED_HABIT_COMPLETED_MOVE_DELAY_MS = 850;
 const RELATED_HABIT_GRID_CLASS =
-  "-mx-3 grid grid-cols-3 gap-2.5 px-3 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
+  "-mx-3 grid grid-cols-1 gap-2.5 px-3 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3";
 const RELATED_HABIT_SMALL_GRID_CLASS =
   "-mx-1 grid grid-cols-2 gap-1.5 px-1 sm:-mx-2 sm:grid-cols-4 sm:gap-2 sm:px-2 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7";
 const RELATED_HABIT_PAGE_GRID_CLASS =
-  "grid grid-cols-3 gap-2.5 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
+  "grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3";
 const RELATED_HABIT_SMALL_PAGE_GRID_CLASS =
   "grid grid-cols-2 gap-1.5 sm:grid-cols-4 sm:gap-2 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7";
-const RELATED_HABIT_COMPLETED_CARD_CLASS =
-  "shimmer-border-complete focus-pomo-start-glint relative isolate z-0 overflow-hidden bg-[linear-gradient(155deg,rgba(34,197,94,0.94)_0%,rgba(22,163,74,0.97)_48%,rgba(21,128,61,0.98)_100%)] text-white ring-1 ring-green-900/45 shadow-[0_22px_38px_rgba(0,0,0,0.34),0_9px_18px_rgba(3,83,45,0.22),inset_0_1px_0_rgba(255,255,255,0.045),inset_0_-2px_8px_rgba(0,0,0,0.11),inset_0_0_0_1px_rgba(0,0,0,0.08)]";
-const RELATED_HABIT_COMPLETED_SHIMMER_CLASS =
-  "pointer-events-none absolute inset-0 z-[1] rounded-[inherit] bg-[linear-gradient(45deg,rgba(2,44,34,0.42),rgba(5,150,105,0.50),rgba(52,211,153,0.58),rgba(16,185,129,0.48),rgba(2,44,34,0.42))] bg-[length:400%_400%] p-[3px] opacity-85 animate-[steel-shimmer_3s_ease-in-out_infinite] [-webkit-mask:linear-gradient(#000_0_0)_content-box,linear-gradient(#000_0_0)] [-webkit-mask-composite:xor] [mask:linear-gradient(#000_0_0)_content-box,linear-gradient(#000_0_0)] [mask-composite:exclude]";
-
-
-const RELATED_HABIT_COMPLETED_FACET_CLASS =
-  "pointer-events-none absolute inset-0 z-[1] rounded-[inherit] bg-[linear-gradient(135deg,rgba(2,44,34,0.95),transparent_18%)_top_left/42%_42%_no-repeat,linear-gradient(225deg,rgba(6,95,70,0.86),transparent_18%)_top_right/42%_42%_no-repeat,linear-gradient(45deg,rgba(3,67,54,0.90),transparent_18%)_bottom_left/42%_42%_no-repeat,linear-gradient(315deg,rgba(20,184,166,0.28),transparent_18%)_bottom_right/42%_42%_no-repeat] p-[2px] shadow-[inset_0_0_0_1px_rgba(5,150,105,0.36),inset_0_0_0_2px_rgba(2,44,34,0.50)] [-webkit-mask:linear-gradient(#000_0_0)_content-box,linear-gradient(#000_0_0)] [-webkit-mask-composite:xor] [mask:linear-gradient(#000_0_0)_content-box,linear-gradient(#000_0_0)] [mask-composite:exclude]";
-
 function getBrowserTimeZone() {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -414,30 +405,6 @@ function getHabitTypePriority(habitType: string | null | undefined): number {
     return 1;
   }
   return 3;
-}
-
-function getHabitCardTypeClass(habitType: string | null | undefined): string {
-  const normalized = normalizeRelatedHabitType(habitType);
-  if (normalized === "CHORE") {
-    return "!bg-[radial-gradient(circle_at_10%_-25%,rgba(159,18,57,0.32),transparent_58%),linear-gradient(135deg,rgba(31,9,12,0.98)_0%,rgba(76,18,27,0.94)_48%,rgba(111,26,39,0.76)_100%)]";
-  }
-  if (normalized === "SYNC" || normalized === "MEMO") return "habit-card--sync-gray";
-  if (normalized === "PRACTICE") {
-    return "!bg-[radial-gradient(circle_at_6%_-14%,rgba(79,70,229,0.22),transparent_60%),linear-gradient(142deg,rgba(8,9,20,0.98)_0%,rgba(24,27,51,0.95)_46%,rgba(50,55,92,0.68)_100%)]";
-  }
-  if (normalized === "RELAXER") {
-    return "!bg-[radial-gradient(circle_at_8%_-18%,rgba(6,95,70,0.34),transparent_60%),linear-gradient(138deg,rgba(3,24,18,0.98)_0%,rgba(5,68,51,0.94)_48%,rgba(6,95,70,0.74)_100%)]";
-  }
-  return "!bg-[radial-gradient(circle_at_0%_0%,rgba(82,82,91,0.2),transparent_58%),linear-gradient(140deg,rgba(8,8,10,0.98)_0%,rgba(20,20,23,0.96)_48%,rgba(50,50,57,0.72)_100%)]";
-}
-
-function getHabitCardBorderClass(habitType: string | null | undefined): string {
-  const normalized = normalizeRelatedHabitType(habitType);
-  if (normalized === "CHORE") return "border-rose-200/45";
-  if (normalized === "SYNC" || normalized === "MEMO") return "border-zinc-300/35";
-  if (normalized === "PRACTICE") return "border-slate-500/50";
-  if (normalized === "RELAXER") return "border-emerald-200/60";
-  return "border-black/70";
 }
 
 function getRelatedHabitFabOriginRect(element: HTMLElement) {
@@ -1584,6 +1551,7 @@ export function MonumentRelatedHabits({
       if (
         !supabase ||
         !currentUserId ||
+        pendingRelatedHabitActionsRef.current.has(habitId) ||
         (pendingRelatedHabitIds.has(habitId) && !isPendingCompletedMove)
       ) {
         return;
@@ -2368,38 +2336,19 @@ export function MonumentRelatedHabits({
                           const streakDays = habit.currentStreakDays ?? 0;
                           const showStreakBadge = streakDays >= 2;
                           const streakLabel = `${streakDays}x`;
-                          const habitSkillIcon = habit.skillIcon || "💡";
-                          const isHabitOverdue = habit.dueLabel === "OVERDUE";
                           const habitPillLabel = isHabitCompletedToday
                             ? "COMPLETE"
                             : habit.dueLabel;
-                          const habitStateBorderClass =
-                            !isHabitCompletedToday && isHabitOverdue
-                              ? "related-habit-due-border"
-                              : null;
+                          const habitStateBorderClass = null;
 
                           const habitCard = (
                             <div
                               key={`${page.id}-habit-${habit.id}`}
                               className={clsx(
-                                isHabitCompletedToday
-                                  ? "group relative flex w-full transform-gpu flex-col border-[3px] border-[#1c1f25] text-white transition duration-200 select-none"
-                                  : "goal-card group relative flex w-full transform-gpu flex-col text-white transition duration-200 select-none",
-                                isRelatedHabitListView
-                                  ? "min-h-[48px] rounded-[8px] px-2 py-1.5"
-                                  : isSmallRelatedHabitDensity
-                                    ? "min-h-11 rounded-xl p-1.5 sm:aspect-[5/6] sm:min-h-[82px] sm:p-2"
-                                    : "aspect-[5/6] min-h-[96px] rounded-2xl p-3 sm:p-4",
-                                isHabitCompletedToday
-                                  ? RELATED_HABIT_COMPLETED_CARD_CLASS
-                                  : [
-                                      getHabitCardTypeClass(
-                                        habit.normalizedHabitType
-                                      ),
-                                      getHabitCardBorderClass(
-                                        habit.normalizedHabitType
-                                      ),
-                                    ],
+                                // Use the GoalCard library-list shell. Keeping
+                                // `goal-card` here added its 3px border and ::before
+                                // inset border on top of this row's own border.
+                                "group relative flex min-h-[48px] w-full transform-gpu items-center gap-1.5 overflow-hidden rounded-[8px] border border-white/[0.055] bg-[#090A0D]/95 px-2 py-0.5 text-left text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.02)] transition-colors hover:bg-[#101116] select-none",
                                 isHabitPending
                                   ? "pointer-events-none cursor-default opacity-75"
                                   : "cursor-pointer",
@@ -2443,15 +2392,91 @@ export function MonumentRelatedHabits({
                               onContextMenu={(event) => event.preventDefault()}
                               onDragStart={(event) => event.preventDefault()}
                             >
-                              {isHabitCompletedToday ? (
-                                <span
-                                  className="pointer-events-none !absolute inset-[3px] !z-[3] rounded-[calc(inherit-4px)] border-2 border-black/35"
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={isHabitCompletedToday}
+                                aria-label={`Mark ${habit.name} ${isHabitCompletedToday ? "incomplete" : "complete"}`}
+                                disabled={isHabitPending}
+                                onPointerDown={(event) =>
+                                  event.stopPropagation()
+                                }
+                                onPointerUp={(event) => event.stopPropagation()}
+                                onTouchStart={(event) =>
+                                  event.stopPropagation()
+                                }
+                                onTouchEnd={(event) => event.stopPropagation()}
+                                onDoubleClick={(event) =>
+                                  event.stopPropagation()
+                                }
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  if (isHabitPending) return;
+                                  void handleRelatedHabitCompletionToggle(
+                                    habit.id,
+                                    event.currentTarget.getBoundingClientRect(),
+                                    "currentTarget"
+                                  );
+                                }}
+                                style={{
+                                  width: 22,
+                                  height: 22,
+                                  minWidth: 22,
+                                  minHeight: 22,
+                                  maxWidth: 22,
+                                  maxHeight: 22,
+                                  flex: "0 0 22px",
+                                }}
+                                className={clsx(
+                                  "relative z-[2] box-border flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full border p-0 transition",
+                                  isHabitCompletedToday
+                                    ? "border-emerald-200/45 bg-emerald-500 text-white"
+                                    : "border-white/25 bg-black/20 text-transparent"
+                                )}
+                              >
+                                {isHabitCompletedToday ? (
+                                  <svg
+                                    viewBox="0 0 24 24"
+                                    className="h-3 w-3"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2.8"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  >
+                                    <path d="m5 12 4 4L19 6" />
+                                  </svg>
+                                ) : null}
+                              </button>
+                              {habit.skillIcon ? (
+                                <div
+                                  className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[14px] leading-none opacity-65 grayscale"
                                   aria-hidden="true"
-                                />
+                                >
+                                  {habit.skillIcon}
+                                </div>
                               ) : null}
+                              <div className="relative z-[2] flex min-h-0 min-w-0 flex-1 flex-col justify-center text-left">
+                                <span
+                                  className="line-clamp-1 w-full min-w-0 truncate px-0 text-[13.5px] font-semibold leading-tight text-zinc-100/88 sm:text-[14px]"
+                                  style={{ hyphens: "none" }}
+                                >
+                                  {habit.name}
+                                </span>
+                                <span className="mt-px block truncate text-[10px] font-normal leading-none text-white/38">
+                                  {habitPillLabel === "COMPLETE"
+                                    ? "Completed today"
+                                    : habitPillLabel === "OVERDUE"
+                                      ? "Overdue"
+                                      : habitPillLabel === "DUE"
+                                        ? "Due today"
+                                        : habitPillLabel || "Habit"}
+                                </span>
+                              </div>
                               {showStreakBadge ? (
                                 <span
-                                  className="pointer-events-none !absolute -right-0.5 -top-0.5 !z-[8] flex flex-col items-center gap-0 text-[9px] font-semibold leading-[0.85] text-amber-100/95"
+                                  className="relative z-[2] ml-auto inline-flex shrink-0 items-center gap-0.5 text-[9px] font-medium leading-none text-amber-100/65"
                                   aria-label={`${streakDays} habit streak`}
                                 >
                                   <FlameEmber
@@ -2462,69 +2487,11 @@ export function MonumentRelatedHabits({
                                           ? "MEDIUM"
                                           : "LOW"
                                     }
-                                    size="sm"
-                                    className="scale-90 drop-shadow-[0_0_6px_rgba(0,0,0,0.4)]"
+                                    size="xs"
                                   />
-                                  <span className="tracking-normal">
-                                    {streakLabel}
-                                  </span>
+                                  {streakLabel}
                                 </span>
                               ) : null}
-                              <div
-                                className={clsx(
-                                  "relative z-[2] flex min-h-0 flex-1 text-center",
-                                  isRelatedHabitListView
-                                    ? "flex-row items-center justify-start gap-1.5"
-                                    : isSmallRelatedHabitDensity
-                                      ? "flex-row items-center justify-start gap-1.5 sm:flex-col sm:justify-between sm:gap-1"
-                                      : "flex-col items-center justify-between gap-1"
-                                )}
-                              >
-                                <span
-                                  className={clsx(
-                                    "mt-1 flex items-center justify-center rounded-lg border border-white/10 bg-white/5 font-semibold leading-none text-white shadow-[inset_0_-1px_0_rgba(255,255,255,0.06),_0_6px_12px_rgba(0,0,0,0.35)]",
-                                    isRelatedHabitListView
-                                      ? "mt-0 h-[18px] w-[18px] shrink-0 border-0 bg-transparent text-[14px] shadow-none"
-                                      : isSmallRelatedHabitDensity
-                                        ? "mt-0 h-6 w-6 shrink-0 text-[11px] sm:mt-1 sm:h-7 sm:w-7"
-                                        : "h-7 w-7 text-xs sm:h-8 sm:w-8",
-                                    isHabitCompletedToday
-                                      ? "grayscale"
-                                      : "drop-shadow-[0_8px_18px_rgba(0,0,0,0.38)]"
-                                  )}
-                                  aria-hidden="true"
-                                >
-                                  {habitSkillIcon}
-                                </span>
-
-                                <div
-                                  className={clsx(
-                                    "flex min-h-0 w-full min-w-0 flex-1 items-center",
-                                    isRelatedHabitListView
-                                      ? "justify-start"
-                                      : isSmallRelatedHabitDensity
-                                        ? "justify-start sm:justify-center"
-                                        : "justify-center"
-                                  )}
-                                >
-                                  <span
-                                    className={clsx(
-                                      "line-clamp-3 w-full min-w-0 break-words px-0.5 font-semibold leading-tight text-white whitespace-normal",
-                                      isRelatedHabitListView
-                                        ? "line-clamp-1 text-left text-[13.5px] font-semibold leading-tight sm:text-[14px]"
-                                        : isSmallRelatedHabitDensity
-                                          ? "line-clamp-2 text-left text-[10px] sm:text-center sm:text-[9px]"
-                                          : "text-[9px] sm:text-[10px]"
-                                    )}
-                                    style={{
-                                      hyphens: isRelatedHabitListView ? "none" : "auto",
-                                    }}
-                                  >
-                                    {habit.name}
-                                  </span>
-                                </div>
-
-                              </div>
                             </div>
                           );
 

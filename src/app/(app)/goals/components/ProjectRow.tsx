@@ -284,6 +284,7 @@ export function ProjectRow({
   const tapSequenceRef = useRef(0);
   const completionTapStartedAtRef = useRef<number | null>(null);
   const lastTaskTapRef = useRef<{ taskId: string; time: number } | null>(null);
+  const projectCheckboxPendingRef = useRef(false);
   const lastActiveProgressRef = useRef(project.progress);
   const completionRejectedTimerRef = useRef<ReturnType<
     typeof setTimeout
@@ -1044,6 +1045,37 @@ export function ProjectRow({
               </div>
             )}
           </button>
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isCompleted}
+            aria-label={`Mark project ${project.name} ${isCompleted ? "incomplete" : "complete"}`}
+            disabled={completionPending}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (projectCheckboxPendingRef.current || completionPending) return;
+              projectCheckboxPendingRef.current = true;
+              completionTapStartedAtRef.current = performance.now();
+              const clearPending = () => {
+                projectCheckboxPendingRef.current = false;
+              };
+              void toggleCompletion(event.currentTarget.getBoundingClientRect()).then(
+                clearPending,
+                clearPending
+              );
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.click();
+            }}
+            className={`order-first flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border transition hover:brightness-125 active:scale-95 disabled:cursor-wait ${isCompleted ? "border-emerald-200/45 bg-emerald-500 text-white" : "border-white/25 bg-black/20 text-transparent"}`}
+          >
+            {isCompleted ? <Check className="h-3.5 w-3.5 stroke-[2.6]" aria-hidden="true" /> : null}
+          </button>
           {canExpandTasks && (
             <button
               type="button"
@@ -1114,8 +1146,12 @@ export function ProjectRow({
                   onTaskPointerUp={handleTaskPointerUp}
                   onTaskPointerCancel={handleTaskPointerCancel}
                   onTaskClick={handleTaskClick}
+                  onTaskCheckboxPointerDown={handleTaskPointerDown}
                   campaignDrawerXpSource={campaignDrawerXpSource}
                   compact
+                  goalId={goalId}
+                  projectId={project.id}
+                  onTaskToggleCompletion={onTaskToggleCompletion}
                 />
                 <button
                   type="button"
@@ -1161,7 +1197,11 @@ export function ProjectRow({
                 onTaskPointerUp={handleTaskPointerUp}
                 onTaskPointerCancel={handleTaskPointerCancel}
                 onTaskClick={handleTaskClick}
+                onTaskCheckboxPointerDown={handleTaskPointerDown}
                 campaignDrawerXpSource={campaignDrawerXpSource}
+                goalId={goalId}
+                projectId={project.id}
+                onTaskToggleCompletion={onTaskToggleCompletion}
               />
             )}
           </div>
@@ -1211,6 +1251,12 @@ export interface ProjectTasksListProps {
     event: React.MouseEvent<HTMLButtonElement>,
     task: Task
   ) => void;
+  onTaskCheckboxPointerDown?: (
+    event: React.PointerEvent<HTMLButtonElement>
+  ) => void;
+  goalId?: string;
+  projectId: string;
+  onTaskToggleCompletion?: ProjectRowProps["onTaskToggleCompletion"];
   campaignDrawerXpSource?: boolean;
   compact?: boolean;
 }
@@ -1229,10 +1275,15 @@ export function ProjectTasksList({
   onTaskPointerCancel,
   onTaskPointerLeave,
   onTaskClick,
+  onTaskCheckboxPointerDown,
+  goalId,
+  projectId,
+  onTaskToggleCompletion,
   campaignDrawerXpSource = false,
   compact = false,
 }: ProjectTasksListProps) {
   const prefersReducedMotion = useReducedMotion();
+  const checkboxPendingRef = useRef(new Set<string>());
 
   return (
     <>
@@ -1300,6 +1351,47 @@ export function ProjectTasksList({
                 onClick={(event) => onTaskClick(event, task)}
               >
                 <span
+                  role="checkbox"
+                  aria-checked={taskCompleted}
+                  aria-label={`Mark ${task.name} ${taskCompleted ? "incomplete" : "complete"}`}
+                  tabIndex={0}
+                  onPointerDown={(event) => {
+                    event.stopPropagation();
+                    onTaskCheckboxPointerDown?.(
+                      event as unknown as React.PointerEvent<HTMLButtonElement>
+                    );
+                  }}
+                  onPointerUp={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onClick={async (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (
+                      !goalId ||
+                      !onTaskToggleCompletion ||
+                      checkboxPendingRef.current.has(task.id)
+                    ) return;
+                    checkboxPendingRef.current.add(task.id);
+                    try {
+                      await onTaskToggleCompletion(
+                        goalId,
+                        projectId,
+                        task.id,
+                        task.completedAt ?? null,
+                        campaignDrawerXpSource
+                          ? event.currentTarget.getBoundingClientRect()
+                          : null
+                      );
+                    } finally {
+                      checkboxPendingRef.current.delete(task.id);
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.currentTarget.click();
+                  }}
                   className={`flex shrink-0 items-center justify-center border font-semibold leading-none transition ${
                     compact
                       ? "h-[22px] w-[22px] rounded-full text-[8px]"
@@ -1313,7 +1405,6 @@ export function ProjectTasksList({
                         ? completedTaskMarkerClass
                         : incompleteTaskMarkerClass
                   }`}
-                  aria-hidden="true"
                 >
                   {compact ? (
                     taskCompleted ? (

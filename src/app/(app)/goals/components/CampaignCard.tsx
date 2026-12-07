@@ -2969,6 +2969,7 @@ function CampaignDrawer({
             : undefined
         }
         onManualComplete={handleGoalManualComplete}
+        onManualUndo={handleGoalManualUndo}
         onProjectUpdated={(projectId, updates) =>
           handleProjectUpdated(goal.id, projectId, updates)
         }
