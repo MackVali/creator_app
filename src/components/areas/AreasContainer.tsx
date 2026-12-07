@@ -28,7 +28,7 @@ import { getSupabaseBrowser } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
 const DASHBOARD_DETAIL_SAFE_TOP_GAP = 8;
-const AREA_CARD_BORDER_RADIUS = 16;
+const AREA_CARD_BORDER_RADIUS = 0;
 const AREA_DETAIL_BORDER_RADIUS = 24;
 
 const areaEmojiStyle = {
@@ -272,23 +272,31 @@ function AreaCard({
       data-area-status={status}
       onClick={onClick}
       className={cn(
-        "card app-dashboard-area-card flex aspect-square w-full select-none flex-col items-center justify-center p-1 transition-[background-color,border-color,box-shadow] hover:bg-[var(--subtle-surface)] active:scale-[0.98]  lg:aspect-auto lg:h-[112px]",
+        "card app-dashboard-area-card relative flex aspect-square w-full select-none flex-col items-center justify-center gap-1 p-1 text-center transition-[background-color,border-color,box-shadow] hover:bg-[var(--subtle-surface)] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/20 lg:aspect-auto lg:h-[112px]",
         isHidden && "pointer-events-none opacity-0"
       )}
     >
-      <div
-        className="mb-1 select-none text-[22px] leading-none"
-        style={areaEmojiStyle}
-        aria-hidden="true"
-      >
+      <span className="mb-1 shrink-0 select-none text-[22px] leading-none" style={areaEmojiStyle} aria-hidden="true">
         {area.emoji}
-      </div>
-      <h3 className="w-full select-none break-words text-center text-[10px] font-semibold leading-tight">
+      </span>
+      <h3 className="w-full select-none break-words text-center text-[10px] font-semibold leading-tight text-zinc-200">
         {area.label.toUpperCase()}
       </h3>
-      <p className="mt-0.5 select-none text-[9px] text-zinc-500">
-        {goalCount} Goal{goalCount === 1 ? "" : "s"}
-      </p>
+      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+        <span
+          className={cn(
+            "h-2 w-2 shrink-0 rounded-full",
+            status === "red" && "bg-red-400/60",
+            status === "orange" && "bg-orange-400/60",
+            status === "green" && "bg-emerald-400/60",
+            status === "neutral" && "bg-zinc-600/70"
+          )}
+          aria-hidden="true"
+        />
+        <span className="select-none text-[9px] text-zinc-500">
+          {goalCount} Goal{goalCount === 1 ? "" : "s"}
+        </span>
+      </span>
     </button>
   );
 }
@@ -957,9 +965,9 @@ export function AreasContainer() {
   }, [handlePagerScroll]);
 
   return (
-    <section className="section app-dashboard-section mt-2">
+    <section className="section app-dashboard-section app-dashboard-luxury-section mt-2">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="h-label block">Areas</h2>
+        <h2 className="h-label app-dashboard-luxury-heading block">Areas</h2>
       </div>
 
       <div

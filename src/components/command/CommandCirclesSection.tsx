@@ -26,6 +26,7 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  ChevronRight,
   Grid2x2,
   Grid3x3,
   Handshake,
@@ -1167,7 +1168,7 @@ function AvatarStack({
   if (visibleMembers.length === 0) {
     return (
       <div className="flex -space-x-2">
-        <div className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-[10px] font-semibold text-white/65 shadow-lg shadow-black/30">
+        <div className="flex h-7 w-7 items-center justify-center rounded-full border border-[#17181a] bg-white/[0.08] text-[9px] font-semibold text-white/65">
           {getCircleInitials(fallbackName)}
         </div>
       </div>
@@ -1180,7 +1181,7 @@ function AvatarStack({
         <div
           key={member.userId}
           aria-label={member.displayName}
-          className="flex h-8 w-8 items-center justify-center rounded-full border border-[#121417] bg-zinc-800 bg-cover bg-center text-[10px] font-semibold text-white shadow-lg shadow-black/40 ring-1 ring-white/12"
+          className="flex h-7 w-7 items-center justify-center rounded-full border border-[#17181a] bg-zinc-800 bg-cover bg-center text-[9px] font-semibold text-white"
           style={
             member.avatarUrl
               ? { backgroundImage: `url(${member.avatarUrl})` }
@@ -1231,66 +1232,29 @@ const CircleCard = forwardRef<
   const memberCount = circle.activeMemberCount ?? 0;
   const members = circle.memberPreview ?? [];
   const role = circle.viewerRole?.toUpperCase() ?? null;
-  const circleIcon = getCircleIconDisplay(circle.icon_emoji);
-
   return (
     <button
       ref={ref}
       type="button"
       onClick={onSelect}
       className={cn(
-        "group relative min-h-[156px] overflow-hidden rounded-2xl border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.13),transparent_32%),linear-gradient(145deg,rgba(25,25,28,0.96),rgba(5,5,6,0.98))] p-4 text-left shadow-[0_24px_70px_rgba(0,0,0,0.42)] transition-colors duration-200 hover:border-white/20 hover:bg-white/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70",
+        "group relative flex min-h-[64px] w-full items-center gap-3 border-0 border-b border-white/[0.055] bg-transparent px-2.5 py-2.5 text-left transition-colors hover:bg-white/[0.035] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white/40 last:border-b-0 sm:min-h-[68px] sm:px-3",
         isHidden && "pointer-events-none opacity-0",
       )}
     >
-      <div className="pointer-events-none absolute inset-x-3 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent" />
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2
-            className="truncate text-lg font-semibold text-white"
-          >
-            {circle.name}
-          </h2>
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="truncate text-[15px] font-medium tracking-[0.01em] text-zinc-200 sm:text-base">{circle.name}</h2>
+          {role && elevatedRoles.has(role) ? (
+            <span className="shrink-0 text-[9px] font-medium uppercase tracking-[0.12em] text-zinc-500">{role.toLowerCase()}</span>
+          ) : null}
         </div>
-        {role && elevatedRoles.has(role) ? (
-          <span className="shrink-0 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[10px] font-semibold tracking-[0.16em] text-white/58">
-            {role}
-          </span>
-        ) : null}
-      </div>
-
-      {circle.description?.trim() ? (
-        <p className="mt-3 line-clamp-2 text-sm leading-6 text-white/52">
-          {circle.description}
-        </p>
-      ) : null}
-
-      <div
-        className={cn(
-          "flex items-center justify-between gap-4",
-          circle.description?.trim() ? "mt-6" : "mt-8",
-        )}
-      >
-        <div className="flex items-center gap-3">
+        <div className="mt-1.5 flex items-center gap-2.5">
           <AvatarStack members={members} fallbackName={circle.name} />
-          <span className="text-sm font-medium text-white/68">
-            {formatMemberCount(memberCount)}
-          </span>
+          <span className="text-[11px] font-medium text-zinc-500">{formatMemberCount(memberCount)}</span>
         </div>
-        <span
-          className={cn(
-            "flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-white/55 transition group-hover:border-white/20 group-hover:text-white",
-            circleIcon && "px-1 text-center text-sm font-semibold leading-none",
-          )}
-          aria-label={circleIcon ? `Circle icon: ${circleIcon}` : undefined}
-        >
-          {circleIcon ? (
-            <span className="max-w-full truncate">{circleIcon}</span>
-          ) : (
-            <Users className="h-4 w-4" aria-hidden="true" />
-          )}
-        </span>
       </div>
+      <ChevronRight className="h-4 w-4 shrink-0 text-zinc-600" aria-hidden="true" />
     </button>
   );
 });
@@ -5407,7 +5371,7 @@ export const CommandCirclesSection = forwardRef<
       : null;
 
   return (
-    <section className={cn("relative text-white", className)}>
+    <section className={cn("section app-dashboard-section app-dashboard-luxury-section mt-2 relative text-white", className)}>
       <div className="relative z-0">
         <IncomingOffersSection
           offers={incomingOffers}
@@ -5421,13 +5385,13 @@ export const CommandCirclesSection = forwardRef<
         />
 
         {shouldShowCircles ? (
-          <div className="mb-3 flex flex-col gap-1">
-            <h2 className="text-lg font-semibold text-white">Circles</h2>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="h-label app-dashboard-luxury-heading block">Circles</h2>
           </div>
         ) : null}
 
         {shouldShowCircles && isLoading ? (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="app-dashboard-luxury-surface flex flex-col px-2 py-1">
             {Array.from({ length: 3 }, (_, index) => (
               <div
                 key={index}
@@ -5452,7 +5416,7 @@ export const CommandCirclesSection = forwardRef<
         ) : null}
 
         {shouldShowCircles && !isLoading && !error && circles.length > 0 ? (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="flex flex-col">
             {circles.map((circle) => (
               <CircleCard
                 key={circle.id}

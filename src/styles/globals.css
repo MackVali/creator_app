@@ -245,12 +245,6 @@ body,
     0 2px 8px rgba(24, 24, 27, 0.1);
 }
 
-:root[data-theme="light"] .app-dashboard-level-banner-glow {
-  background:
-    radial-gradient(82% 160% at 50% -72%, rgba(255, 255, 255, 0.26), transparent 56%),
-    linear-gradient(145deg, rgba(255, 255, 255, 0.1), transparent 36%, rgba(39, 39, 42, 0.12) 100%);
-}
-
 :root[data-theme="light"] .app-dashboard-skill-carousel-shell {
   background:
     radial-gradient(94% 120% at 50% -48%, rgba(255, 255, 255, 0.2), transparent 58%),
@@ -488,6 +482,46 @@ body::before {
 }
 .section {
   padding: 20px 16px 8px;
+}
+.app-dashboard-luxury-section {
+  position: relative;
+}
+.app-dashboard-luxury-heading {
+  color: rgba(229, 231, 235, 0.72);
+  letter-spacing: 0.18em;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+.app-dashboard-luxury-surface {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid rgba(208, 216, 226, 0.095);
+  border-radius: 18px;
+  background-color: #292b2e;
+  background-image:
+    repeating-linear-gradient(176deg, rgba(255, 255, 255, 0.009) 0 1px, transparent 1px 4px),
+    radial-gradient(110% 90% at 50% -24%, rgba(228, 234, 241, 0.095), transparent 68%),
+    linear-gradient(180deg, #303236 0%, #292b2e 54%, #25272a 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.085),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.2),
+    0 12px 28px -24px rgba(0, 0, 0, 0.58);
+}
+:root[data-theme="light"] .app-dashboard-luxury-heading {
+  color: rgba(39, 39, 42, 0.72);
+  text-shadow: none;
+}
+:root[data-theme="light"] .app-dashboard-luxury-surface {
+  border-color: rgba(39, 39, 42, 0.18);
+  background-color: #d0d0ca;
+  background-image:
+    repeating-linear-gradient(176deg, rgba(255, 255, 255, 0.04) 0 1px, transparent 1px 4px),
+    radial-gradient(110% 90% at 50% -24%, rgba(255, 255, 255, 0.42), transparent 68%),
+    linear-gradient(180deg, #d4d4ce 0%, #c9c9c3 54%, #c2c2bc 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1px 0 rgba(39, 39, 42, 0.06),
+    0 10px 24px -22px rgba(24, 24, 27, 0.28);
 }
 .h-label {
   letter-spacing: 0.12em;
@@ -1245,73 +1279,6 @@ body.fab-keyboard-active [data-bottom-nav] [data-tour="fab"] {
 
 
 /* Complete */
-
-/* COMMAND Area completion state.
-   Tight outer rings modeled after the cleaner Goal-card completion language. */
-.app-dashboard-area-card[data-area-status="red"],
-.app-dashboard-area-card[data-area-status="orange"],
-.app-dashboard-area-card[data-area-status="green"] {
-  border-color: rgba(5, 150, 105, 0.84);
-  box-shadow:
-    0 0 0 1px rgba(16, 185, 129, 0.18),
-    0 0 5px rgba(5, 150, 105, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-
-.app-dashboard-area-card[data-area-status="red"] {
-  border-color: rgba(220, 38, 38, 0.92);
-  box-shadow:
-    0 0 0 1px rgba(239, 68, 68, 0.22),
-    0 0 5px rgba(220, 38, 38, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-
-.app-dashboard-area-card[data-area-status="orange"] {
-  border-color: rgba(234, 88, 12, 0.76);
-  box-shadow:
-    0 0 0 1px rgba(249, 115, 22, 0.18),
-    0 0 5px rgba(234, 88, 12, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-
-.app-dashboard-area-card[data-area-status="green"] {
-  box-shadow:
-    0 0 0 2px rgba(52, 211, 153, 0.56),
-    0 0 7px rgba(16, 185, 129, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-
-/* FINAL COMMAND Area status treatment */
-
-/*
- * Keep all status color INSIDE the card bounds.
- * The normal border + 1px inset ring produces a stronger ~2px visual stroke
- * without any top/side clipping.
- */
-.app-dashboard-area-card[data-area-status="red"] {
-  border-color: rgb(220, 38, 38);
-  box-shadow:
-    inset 0 0 0 1px rgba(248, 113, 113, 0.48),
-    inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-
-.app-dashboard-area-card[data-area-status="orange"] {
-  border-color: rgb(194, 65, 12);
-  box-shadow:
-    inset 0 0 0 1px rgba(251, 146, 60, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-
-.app-dashboard-area-card[data-area-status="green"] {
-  border-color: rgb(5, 150, 105);
-  box-shadow:
-    inset 0 0 0 1px rgba(52, 211, 153, 0.44),
-    inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-
-/* END FINAL COMMAND Area status treatment */
-
-
 
   /* schedule-instance-responsive-title */
   .schedule-instance-size-container {
