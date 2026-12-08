@@ -240,7 +240,7 @@ export function ScheduleTopBar({
               onOpenSearch();
             }}
             aria-label="Search schedule"
-            className={iconButtonClass}
+            className={cn(iconButtonClass, "hidden sm:inline-flex")}
           >
             <Search className="h-5 w-5 text-[var(--muted)]" />
           </button>
