@@ -2608,7 +2608,7 @@ export function JumpToDateSheet({
       </SheetHeader>
     );
     const energyHoursSection = (
-      <div className="rounded-xl border border-white/5 bg-white/5 p-1.5 sm:p-2.5 w-full">
+      <div className="min-w-0 rounded-xl border border-white/5 bg-white/5 p-1.5 sm:p-2.5 w-full">
         <div className="flex items-center justify-between gap-2 whitespace-nowrap">
           <div className="text-[11px] sm:text-[12px] font-semibold uppercase tracking-[0.08em] sm:tracking-[0.12em] text-white/60 leading-tight whitespace-nowrap">
             Energy hours
@@ -2728,7 +2728,7 @@ export function JumpToDateSheet({
           <span className="text-white/80">Snapshot</span>
           <span className="text-white/50">Current view</span>
         </div>
-        <div className="grid grid-cols-1 gap-2 sm:gap-3">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3">
           {energyHoursSection}
           {likelyGoalsSection}
         </div>

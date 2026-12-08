@@ -1787,6 +1787,9 @@ export function MyListSheet({
   const [expandedPinnedGoalIds, setExpandedPinnedGoalIds] = useState<
     Set<string>
   >(() => new Set());
+  const [expandedPinnedProjectIds, setExpandedPinnedProjectIds] = useState<
+    Set<string>
+  >(() => new Set());
   const [creatorDayBoundaryNow, setCreatorDayBoundaryNow] = useState(
     () => new Date(),
   );
@@ -3436,35 +3439,7 @@ export function MyListSheet({
     visibleTodoGroups,
     visibleTodoRows,
   ]);
-  const listContentHeight =
-    LIST_COMPACT_HEADER_ALLOWANCE +
-    (visibleListRowCount +
-      (completedTodoCount > 0 ? 1 : 0) +
-      completedRevealRowCount) *
-      LIST_COMPACT_ROW_HEIGHT +
-    (isDayLensActive
-      ? MY_LIST_DAY_VIEW_BUCKETS.length
-      : isMonumentLensActive
-        ? (monuments?.length ?? 0) + 1
-        : PRIORITY_ORDER.length) *
-      LIST_COMPACT_GROUP_HEADER_HEIGHT +
-    LIST_COMPACT_NOTES_ALLOWANCE +
-    LIST_COMPACT_BOTTOM_ALLOWANCE;
-  const listCompactHeight = Math.min(
-    Math.max(myListSheetHeights.compact, listContentHeight),
-    myListSheetHeights.expanded,
-  );
-  const shouldExpandListOnOpen =
-    listContentHeight >= myListSheetHeights.expanded ||
-    listContentHeight >=
-      myListSheetHeights.expanded * LIST_COMPACT_EXPAND_THRESHOLD_RATIO;
-  const shouldExpandOnOpen =
-    Boolean(preferredListSystemKeyOnOpen?.trim()) || shouldExpandListOnOpen;
-  const compactSheetHeight =
-    activeView === "list" ? listCompactHeight : myListSheetHeights.compact;
-  const rawCurrentSheetHeight = isExpanded
-    ? myListSheetHeights.expanded
-    : compactSheetHeight;
+  const rawCurrentSheetHeight = myListSheetHeights.expanded;
   const intendedCurrentSheetHeight = clampMyListSheetHeight(
     rawCurrentSheetHeight,
     editableFocusInsideSheetRef.current
@@ -3641,6 +3616,15 @@ export function MyListSheet({
       const nextIds = new Set(currentIds);
       if (nextIds.has(goalId)) nextIds.delete(goalId);
       else nextIds.add(goalId);
+      return nextIds;
+    });
+  }, []);
+
+  const togglePinnedProjectExpanded = useCallback((projectId: string) => {
+    setExpandedPinnedProjectIds((currentIds) => {
+      const nextIds = new Set(currentIds);
+      if (nextIds.has(projectId)) nextIds.delete(projectId);
+      else nextIds.add(projectId);
       return nextIds;
     });
   }, []);
@@ -6326,13 +6310,6 @@ export function MyListSheet({
     };
   }, [clearScheduleDragPress, isScheduleDragActive]);
 
-  useEffect(() => {
-    if (isDesktopRail) return;
-    if (open && activeView === "list" && shouldExpandOnOpen) {
-      setIsExpanded(true);
-    }
-  }, [activeView, isDesktopRail, open, shouldExpandOnOpen]);
-
   const handleCreateList = useCallback(async () => {
     const name = newListName.trim();
     if (
@@ -6496,9 +6473,7 @@ export function MyListSheet({
               setIsDayLensActive(false);
               setIsMonumentLensActive(false);
 
-              if (shouldExpandOnOpen) {
-                setIsExpanded(true);
-              }
+              setIsExpanded(true);
             }
 
             onOpenChange(true);
@@ -6535,53 +6510,6 @@ export function MyListSheet({
             aria-hidden="true"
           />
         </button>
-      ) : !isDesktopRail ? (
-        <div
-          role="group"
-          aria-label="My List size controls"
-          onPointerDown={(event) => event.stopPropagation()}
-          onTouchStart={(event) => event.stopPropagation()}
-          onMouseDown={(event) => event.stopPropagation()}
-          onClick={(event) => event.stopPropagation()}
-          className="pointer-events-auto absolute left-1/2 top-0 flex h-6 w-16 -translate-x-1/2 -translate-y-[1.35rem] items-center justify-center overflow-hidden rounded-t-[1.25rem] border-x border-t border-white/14 bg-[#050507] text-white/64 shadow-[0_-8px_28px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.12)]"
-        >
-          <button
-            type="button"
-            aria-label="Expand My List"
-            aria-expanded={isExpanded}
-            onPointerDown={(event) => event.stopPropagation()}
-            onTouchStart={(event) => event.stopPropagation()}
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              setIsExpanded(true);
-            }}
-            className="pointer-events-auto flex h-full flex-1 items-center justify-center bg-transparent p-0 text-white/72 outline-none transition hover:text-white focus-visible:ring-2 focus-visible:ring-white/35"
-          >
-            <ChevronUp
-              className="h-3.5 w-3.5"
-              strokeWidth={2.2}
-              aria-hidden="true"
-            />
-          </button>
-          <button
-            type="button"
-            aria-label="Close My List"
-            aria-expanded={open}
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpenChange(false);
-            }}
-            className="flex h-full flex-1 items-center justify-center bg-transparent p-0 outline-none transition hover:text-white focus-visible:ring-2 focus-visible:ring-white/35"
-          >
-            <ChevronDown
-              className="h-3.5 w-3.5"
-              strokeWidth={2.2}
-              aria-hidden="true"
-            />
-          </button>
-        </div>
       ) : null}
       <motion.div
         aria-hidden={!open}
@@ -6945,9 +6873,22 @@ export function MyListSheet({
                   {visiblePinnedGoalRows.map((goal) => {
                     const expanded = expandedPinnedGoalIds.has(goal.id);
                     const goalCompleted = isPinnedGoalCompleted(goal);
+                    const goalTasks = goal.tasks ?? [];
                     const descendantRows = [
-                      ...goal.projects,
-                      ...(goal.tasks ?? []),
+                      ...goal.projects.flatMap((project) => [
+                        project,
+                        ...(expandedPinnedProjectIds.has(project.id)
+                          ? goalTasks.filter(
+                              (task) => task.projectId === project.id,
+                            )
+                          : []),
+                      ]),
+                      ...goalTasks.filter(
+                        (task) =>
+                          !goal.projects.some(
+                            (project) => project.id === task.projectId,
+                          ),
+                      ),
                       ...(goal.habits ?? []),
                     ];
                     return (
@@ -6998,6 +6939,20 @@ export function MyListSheet({
                                 const completionKey = `${descendant.sourceType}:${descendant.id}`;
                                 const isNestedProject =
                                   descendant.sourceType === "PROJECT";
+                                const isNestedProjectTask =
+                                  !isNestedProject &&
+                                  Boolean(
+                                    descendant.projectId &&
+                                    goal.projects.some(
+                                      (project) =>
+                                        project.id === descendant.projectId,
+                                    ),
+                                  );
+                                const hasProjectTasks =
+                                  isNestedProject &&
+                                  goalTasks.some(
+                                    (task) => task.projectId === descendant.id,
+                                  );
                                 const completedAt = isNestedProject
                                   ? (descendant.completedAt ?? null)
                                   : (pinnedSourceCompletions[completionKey] ??
@@ -7021,7 +6976,10 @@ export function MyListSheet({
                                 return (
                                   <div
                                     key={`${descendant.sourceType}:${descendant.id}`}
-                                    className="flex min-h-8 min-w-0 items-center gap-2 rounded-lg py-1 pl-5 pr-2 text-sm transition-colors hover:bg-white/[0.025]"
+                                    className={clsx(
+                                      "flex min-h-8 min-w-0 items-center gap-2 rounded-lg py-1 pr-2 text-sm transition-colors hover:bg-white/[0.025]",
+                                      isNestedProjectTask ? "pl-10" : "pl-5",
+                                    )}
                                   >
                                     <span
                                       data-my-list-checkbox
@@ -7150,12 +7108,41 @@ export function MyListSheet({
                                     </span>
                                     <span
                                       className={clsx(
-                                        "truncate text-[0.74rem] text-white/68",
+                                        "min-w-0 flex-1 truncate text-[0.74rem] text-white/68",
                                         done && "text-white/38 line-through",
                                       )}
                                     >
                                       {descendant.title}
                                     </span>
+                                    {hasProjectTasks ? (
+                                      <button
+                                        type="button"
+                                        aria-label={`${
+                                          expandedPinnedProjectIds.has(descendant.id)
+                                            ? "Collapse"
+                                            : "Expand"
+                                        } tasks for ${descendant.title}`}
+                                        aria-expanded={expandedPinnedProjectIds.has(
+                                          descendant.id,
+                                        )}
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          togglePinnedProjectExpanded(descendant.id);
+                                        }}
+                                        tabIndex={open ? 0 : -1}
+                                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/40 outline-none transition hover:bg-white/[0.06] hover:text-white/75 focus-visible:ring-2 focus-visible:ring-white/30"
+                                      >
+                                        <ChevronDown
+                                          className={clsx(
+                                            "h-3.5 w-3.5 transition-transform",
+                                            expandedPinnedProjectIds.has(descendant.id) &&
+                                              "rotate-180",
+                                          )}
+                                          strokeWidth={1.8}
+                                          aria-hidden="true"
+                                        />
+                                      </button>
+                                    ) : null}
                                   </div>
                                 );
                               })
