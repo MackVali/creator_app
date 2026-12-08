@@ -3018,7 +3018,7 @@ function IncomingOffersSection({
   responseError: string | null;
   onRespond: (offer: IncomingOffer, response: "ACCEPTED" | "DECLINED") => void;
 }) {
-  if (!isLoading && !error && offers.length === 0) {
+  if (!error && offers.length === 0) {
     return null;
   }
 
@@ -3026,19 +3026,7 @@ function IncomingOffersSection({
     <section className="mb-6 text-white">
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 className="text-lg font-semibold text-white">Offers</h2>
-        {isLoading ? (
-          <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white/35">
-            Loading
-          </span>
-        ) : null}
       </div>
-
-      {isLoading ? (
-        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-          <div className="h-4 w-44 animate-pulse rounded-full bg-white/10" />
-          <div className="mt-3 h-3 w-64 max-w-full animate-pulse rounded-full bg-white/10" />
-        </div>
-      ) : null}
 
       {!isLoading && error ? (
         <article className="rounded-2xl border border-rose-300/20 bg-rose-500/10 p-4 text-sm text-rose-100">
@@ -3046,7 +3034,7 @@ function IncomingOffersSection({
         </article>
       ) : null}
 
-      {!isLoading && !error && offers.length > 0 ? (
+      {!error && offers.length > 0 ? (
         <div className="grid gap-3">
           {offers.map((offer) => {
             const senderName = getOfferSenderName(offer);
@@ -5395,16 +5383,24 @@ export const CommandCirclesSection = forwardRef<
         ) : null}
 
         {shouldShowCircles && isLoading ? (
-          <div className="app-dashboard-luxury-surface flex flex-col px-2 py-1">
+          <div className="flex flex-col" aria-hidden="true">
             {Array.from({ length: 3 }, (_, index) => (
               <div
                 key={index}
-                className="min-h-[184px] animate-pulse rounded-2xl border border-white/10 bg-white/[0.04] p-4"
+                className="flex min-h-[64px] animate-pulse items-center gap-3 border-b border-white/[0.055] px-2.5 py-2.5 last:border-b-0 sm:min-h-[68px] sm:px-3"
               >
-                <div className="h-5 w-2/3 rounded-full bg-white/10" />
-                <div className="mt-3 h-3 w-1/3 rounded-full bg-white/10" />
-                <div className="mt-9 h-3 w-full rounded-full bg-white/10" />
-                <div className="mt-3 h-3 w-3/4 rounded-full bg-white/10" />
+                <div className="min-w-0 flex-1">
+                  <div className="h-3.5 w-32 max-w-[65%] rounded-full bg-white/[0.07]" />
+                  <div className="mt-2 flex items-center gap-2.5">
+                    <div className="flex -space-x-2">
+                      <div className="h-6 w-6 rounded-full border border-white/10 bg-white/[0.055]" />
+                      <div className="h-6 w-6 rounded-full border border-white/10 bg-white/[0.055]" />
+                      <div className="h-6 w-6 rounded-full border border-white/10 bg-white/[0.055]" />
+                    </div>
+                    <div className="h-2.5 w-12 rounded-full bg-white/[0.055]" />
+                  </div>
+                </div>
+                <div className="h-4 w-4 shrink-0 rounded-full bg-white/[0.045]" />
               </div>
             ))}
           </div>
