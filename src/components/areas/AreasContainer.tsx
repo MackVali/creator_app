@@ -788,19 +788,23 @@ function AreasGrid() {
                         ease: [0.22, 1, 0.36, 1],
                       }
                     : {
-                        type: "spring",
-                        stiffness: 520,
-                        damping: 44,
-                        mass: 0.9,
+                        duration: 0.48,
+                        ease: [0.22, 1, 0.36, 1],
                       }
                 }
                 onAnimationComplete={handleAreaShellAnimationComplete}
               >
                 <motion.div
                   className="min-h-full w-full overflow-visible"
-                  initial={false}
-                  animate={{ opacity: areaDetailContentVisible ? 1 : 0 }}
-                  transition={{ duration: 0.14, ease: "easeOut" }}
+                  initial={{ opacity: 0 }}
+                  animate={{
+                    opacity: areaTransition.phase === "closing" ? 0 : 1,
+                  }}
+                  transition={{
+                    duration: 0.3,
+                    delay: areaTransition.phase === "opening" ? 0.1 : 0,
+                    ease: "easeOut",
+                  }}
                 >
                   <AreaDetail area={selectedArea} onClose={closeAreaDetail} />
                 </motion.div>
