@@ -281,6 +281,7 @@ type MonumentGroup<T> = {
   emoji: string | null;
   energyLevel?: FlameLevel | null;
   sortValue?: string | null;
+  endValue?: string | null;
   items: T[];
 };
 
@@ -290,6 +291,7 @@ type MatrixMonumentGroup = {
   emoji: string | null;
   energyLevel?: FlameLevel | null;
   sortValue?: string | null;
+  endValue?: string | null;
   scheduledItems: MatrixEvent[];
   unscheduledDueItems: MatrixDueItem[];
 };
@@ -301,6 +303,16 @@ type MatrixTodoRowDensity = "default" | "compact";
 type MatrixPresentationMode = "default" | "checkbox-only";
 type MatrixView = "monuments" | "skills" | "blocks" | "types";
 type MatrixScope = "scheduled" | "pinned";
+const DASHBOARD_MATRIX_CATEGORIES = [
+  "Time of Day",
+  "Blocks",
+  "Skills",
+  "Types",
+  "Monuments",
+] as const;
+type DashboardMatrixCategory = (typeof DASHBOARD_MATRIX_CATEGORIES)[number];
+const DASHBOARD_MATRIX_CATEGORY_STORAGE_PREFIX = "creator:dashboard-matrix-category:";
+const DEFAULT_DASHBOARD_MATRIX_CATEGORY: DashboardMatrixCategory = "Monuments";
 type MatrixTypeGroupKey = "chore" | "habit" | "project" | "sync";
 type MatrixReorderHoldScope = "scheduled" | "due";
 type MatrixHabitDueStatus = {
@@ -2027,6 +2039,7 @@ function groupEventsByBlock({
           })
         : "EXTREME",
       sortValue: timeBlock?.start_local ?? null,
+      endValue: timeBlock?.end_local ?? null,
       items: [item],
     });
   }
@@ -2070,6 +2083,7 @@ function mergeMatrixMonumentGroups({
       emoji: group.emoji,
       energyLevel: group.energyLevel,
       sortValue: group.sortValue,
+      endValue: group.endValue,
       scheduledItems: group.items,
       unscheduledDueItems: [],
     });
@@ -2088,6 +2102,7 @@ function mergeMatrixMonumentGroups({
       emoji: group.emoji,
       energyLevel: group.energyLevel,
       sortValue: group.sortValue,
+      endValue: group.endValue,
       scheduledItems: [],
       unscheduledDueItems: group.items,
     });
@@ -2101,6 +2116,101 @@ function mergeMatrixMonumentGroups({
     }
     return a.title.localeCompare(b.title);
   });
+}
+
+function getLocalClockMinutes(instant: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).formatToParts(instant);
+  const hour = Number(parts.find((part) => part.type === "hour")?.value);
+  const minute = Number(parts.find((part) => part.type === "minute")?.value);
+  return Number.isFinite(hour) && Number.isFinite(minute)
+    ? hour * 60 + minute
+    : 0;
+}
+
+function getClockValueMinutes(value: string | null | undefined) {
+  const match = value?.match(/(?:^|T|\s)(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  return hours <= 23 && minutes <= 59 ? hours * 60 + minutes : null;
+}
+
+function getDashboardScheduledEventTimes(event: MatrixEvent) {
+  const start = Date.parse(event.instance.start_utc ?? event.instance.scheduled_at);
+  if (!Number.isFinite(start)) return null;
+  const explicitEnd = event.instance.end_utc
+    ? Date.parse(event.instance.end_utc)
+    : Number.NaN;
+  const duration = event.instance.duration_min ?? 0;
+  return {
+    start,
+    end: Number.isFinite(explicitEnd)
+      ? explicitEnd
+      : start + Math.max(duration, 1) * 60_000,
+  };
+}
+
+function getRecommendedDashboardGroupKey({
+  category,
+  groups,
+  now,
+  timeZone,
+}: {
+  category: string;
+  groups: MatrixMonumentGroup[];
+  now: Date;
+  timeZone: string;
+}) {
+  if (!groups.length) return null;
+
+  if (category === "Time of Day") {
+    const minute = getLocalClockMinutes(now, timeZone);
+    const desired = minute >= 240 && minute < 720
+      ? "Morning"
+      : minute >= 720 && minute < 1020
+        ? "Afternoon"
+        : "Evening";
+    return groups.find((group) => group.title === desired)?.key ?? groups[0].key;
+  }
+
+  if (category === "Blocks") {
+    const rawMinute = getLocalClockMinutes(now, timeZone);
+    const currentMinute = rawMinute < 240 ? rawMinute + 1440 : rawMinute;
+    const configured = groups.flatMap((group) => {
+      const rawStart = getClockValueMinutes(group.sortValue);
+      const rawEnd = getClockValueMinutes(group.endValue);
+      if (rawStart === null || rawEnd === null) return [];
+      const start = rawStart < 240 ? rawStart + 1440 : rawStart;
+      let end = rawEnd < 240 ? rawEnd + 1440 : rawEnd;
+      if (end <= start) end += 1440;
+      return [{ group, start, end }];
+    }).sort((a, b) => a.start - b.start);
+    const active = configured.find(({ start, end }) => currentMinute >= start && currentMinute < end);
+    if (active) return active.group.key;
+    const upcoming = configured.find(({ start }) => start > currentMinute);
+    if (upcoming) return upcoming.group.key;
+    if (configured.length) return configured[configured.length - 1].group.key;
+  }
+
+  const eventCandidates = groups.flatMap((group) =>
+    group.scheduledItems.flatMap((event) => {
+      const times = getDashboardScheduledEventTimes(event);
+      return times ? [{ group, event, ...times }] : [];
+    })
+  );
+  const nowMs = now.getTime();
+  const activeEvent = eventCandidates.find(({ start, end }) => start <= nowMs && nowMs < end);
+  if (activeEvent) return activeEvent.group.key;
+  const upcomingEvent = eventCandidates
+    .filter(({ start }) => start > nowMs)
+    .sort((a, b) => a.start - b.start)[0];
+  if (upcomingEvent) return upcomingEvent.group.key;
+  return groups[0].key;
 }
 
 function MatrixCard({
@@ -5208,12 +5318,16 @@ function MatrixSettingsTray({
   matrixTags,
   onViewChange,
   onScopeChange,
+  dashboardCategory,
+  onDashboardCategoryChange,
 }: {
   activeView: MatrixView;
   activeScope: MatrixScope;
   matrixTags: MatrixTag[];
   onViewChange(view: MatrixView): void;
   onScopeChange(scope: MatrixScope): void;
+  dashboardCategory?: string;
+  onDashboardCategoryChange?(category: DashboardMatrixCategory): void;
 }) {
   return (
     <div className="overflow-hidden rounded-2xl border border-zinc-700/35 bg-zinc-950/55 px-3.5 py-3 shadow-[0_18px_48px_-34px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.045)] backdrop-blur-xl">
@@ -5223,6 +5337,16 @@ function MatrixSettingsTray({
             Views
           </h2>
           <div className="flex flex-wrap gap-2">
+            {onDashboardCategoryChange ? (
+              DASHBOARD_MATRIX_CATEGORIES.map((category) => (
+                <MatrixViewPill
+                  key={category}
+                  label={category}
+                  selected={dashboardCategory === category}
+                  onClick={() => onDashboardCategoryChange(category)}
+                />
+              ))
+            ) : <>
             <MatrixViewPill
               label="Monuments"
               selected={activeView === "monuments"}
@@ -5243,10 +5367,11 @@ function MatrixSettingsTray({
               selected={activeView === "types"}
               onClick={() => onViewChange("types")}
             />
+            </>}
           </div>
         </section>
 
-        <section className="space-y-2">
+        {!onDashboardCategoryChange ? <section className="space-y-2">
           <h2 className="text-[10px] font-bold uppercase leading-none tracking-[0.18em] text-zinc-600">
             SCOPE
           </h2>
@@ -5282,7 +5407,7 @@ function MatrixSettingsTray({
               />
             ))}
           </div>
-        </section>
+        </section> : null}
       </div>
     </div>
   );
@@ -6612,7 +6737,7 @@ export function MatrixContent({
   presentationMode = "default",
   settingsTriggerTarget,
 }: {
-  variant?: "page" | "sheet";
+  variant?: "page" | "sheet" | "dashboard";
   initialCardDensity?: MatrixCardDensity;
   todoRowDensity?: MatrixTodoRowDensity;
   presentationMode?: MatrixPresentationMode;
@@ -6631,6 +6756,16 @@ export function MatrixContent({
   );
   const [state, setState] = useState<MatrixState>(initialState);
   const [matrixView, setMatrixView] = useState<MatrixView>("monuments");
+  const [dashboardCategory, setDashboardCategory] =
+    useState<DashboardMatrixCategory>(DEFAULT_DASHBOARD_MATRIX_CATEGORY);
+  const [dashboardPreferenceLoadedForUser, setDashboardPreferenceLoadedForUser] =
+    useState<string | null | undefined>(undefined);
+  const [dashboardGroupIndexes, setDashboardGroupIndexes] = useState<Record<string, number>>({});
+  const [dashboardNow, setDashboardNow] = useState(() => new Date());
+  const dashboardCarouselRef = useRef<HTMLDivElement | null>(null);
+  const dashboardPreferenceReady =
+    variant !== "dashboard" ||
+    dashboardPreferenceLoadedForUser === (user?.id ?? null);
   const [matrixScope, setMatrixScope] = useState<MatrixScope>("scheduled");
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [isMatrixTrayOpen, setIsMatrixTrayOpen] = useState(false);
@@ -9515,6 +9650,70 @@ export function MatrixContent({
   const shouldShowMatrixCarousel =
     activeMatrixGroups.length > 0 || matrixScope === "pinned";
 
+  const timeOfDayGroups = [
+    { key: "morning", title: "Morning", emoji: "☀️", scheduledItems: [] as MatrixEvent[], unscheduledDueItems: [] as MatrixDueItem[] },
+    { key: "afternoon", title: "Afternoon", emoji: "🌤️", scheduledItems: [] as MatrixEvent[], unscheduledDueItems: [] as MatrixDueItem[] },
+    { key: "evening", title: "Evening", emoji: "🌙", scheduledItems: [] as MatrixEvent[], unscheduledDueItems: [] as MatrixDueItem[] },
+  ];
+  for (const group of matrixBlockGroups) {
+    const hour = Number.parseInt(group.sortValue?.slice(0, 2) ?? "", 10);
+    const period = !Number.isFinite(hour) || hour < 4 || hour >= 17
+      ? 2
+      : hour < 12
+        ? 0
+        : 1;
+    timeOfDayGroups[period].scheduledItems.push(...group.scheduledItems);
+    timeOfDayGroups[period].unscheduledDueItems.push(...group.unscheduledDueItems);
+  }
+  const dashboardSlides = [
+    { title: "Time of Day", view: "blocks" as MatrixView, groups: timeOfDayGroups.filter((group) => group.scheduledItems.length || group.unscheduledDueItems.length) },
+    { title: "Blocks", view: "blocks" as MatrixView, groups: matrixBlockGroups },
+    { title: "Skills", view: "skills" as MatrixView, groups: matrixSkillGroups },
+    { title: "Types", view: "types" as MatrixView, groups: matrixTypeGroups },
+    { title: "Monuments", view: "monuments" as MatrixView, groups: matrixMonumentGroups },
+  ];
+  const activeDashboardSlide =
+    dashboardSlides.find((item) => item.title === dashboardCategory) ?? dashboardSlides[4];
+  const dashboardAutoGroupKey = getRecommendedDashboardGroupKey({
+    category: dashboardCategory,
+    groups: activeDashboardSlide.groups,
+    now: dashboardNow,
+    timeZone,
+  });
+  const dashboardAutoGroupIndex = activeDashboardSlide.groups.findIndex(
+    (group) => group.key === dashboardAutoGroupKey
+  );
+
+  useEffect(() => {
+    if (
+      variant !== "dashboard" ||
+      !dashboardPreferenceReady ||
+      !dashboardAutoGroupKey ||
+      dashboardAutoGroupIndex < 0
+    ) return;
+    setDashboardGroupIndexes((current) => ({
+      ...current,
+      [dashboardCategory]: dashboardAutoGroupIndex,
+    }));
+    const rail = dashboardCarouselRef.current;
+    const groupElement = rail?.children.item(dashboardAutoGroupIndex) as HTMLElement | null;
+    if (rail && groupElement) {
+      const railBounds = rail.getBoundingClientRect();
+      const groupBounds = groupElement.getBoundingClientRect();
+      rail.scrollTo({
+        left: rail.scrollLeft + groupBounds.left - railBounds.left,
+        behavior: "smooth",
+      });
+    }
+  }, [
+    dashboardAutoGroupKey,
+    dashboardAutoGroupIndex,
+    dashboardCategory,
+    dashboardPreferenceReady,
+    timeZone,
+    variant,
+  ]);
+
   const handleMemoCompletionSubmitted = useCallback(async () => {
     if (!memoCompletionState) return;
 
@@ -9584,6 +9783,60 @@ export function MatrixContent({
     };
   }, [isMatrixTrayOpen]);
 
+  useEffect(() => {
+    if (variant !== "dashboard") return;
+    const updateDashboardNow = () => setDashboardNow(new Date());
+    const interval = window.setInterval(updateDashboardNow, 60_000);
+    return () => window.clearInterval(interval);
+  }, [variant]);
+
+  useEffect(() => {
+    if (variant !== "dashboard") return;
+    const userId = user?.id ?? null;
+    let category: DashboardMatrixCategory = DEFAULT_DASHBOARD_MATRIX_CATEGORY;
+    if (userId) {
+      try {
+        const storedCategory = window.localStorage.getItem(
+          `${DASHBOARD_MATRIX_CATEGORY_STORAGE_PREFIX}${userId}`
+        );
+        if (
+          storedCategory &&
+          DASHBOARD_MATRIX_CATEGORIES.includes(storedCategory as DashboardMatrixCategory)
+        ) {
+          category = storedCategory as DashboardMatrixCategory;
+        }
+      } catch {
+        // Keep the dashboard usable when browser storage is unavailable.
+      }
+    }
+    setDashboardCategory(category);
+    setDashboardPreferenceLoadedForUser(userId);
+  }, [user?.id, variant]);
+
+  useEffect(() => {
+    const userId = user?.id;
+    if (
+      variant !== "dashboard" ||
+      !userId ||
+      dashboardPreferenceLoadedForUser !== userId
+    ) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(
+        `${DASHBOARD_MATRIX_CATEGORY_STORAGE_PREFIX}${userId}`,
+        dashboardCategory
+      );
+    } catch {
+      // Preference persistence is best effort; the in-memory selection still works.
+    }
+  }, [
+    dashboardCategory,
+    dashboardPreferenceLoadedForUser,
+    user?.id,
+    variant,
+  ]);
+
   const matrixSettingsToggle = (
     <button
       type="button"
@@ -9626,6 +9879,59 @@ export function MatrixContent({
   );
   const matrixBody = (
     <>
+      {variant === "dashboard" ? (
+        <section className="w-full min-w-0 space-y-3 rounded-2xl border border-white/[0.08] bg-black/20 px-3 py-3 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:px-4">
+          <div className="flex items-center justify-between">
+            <Link href="/schedule/matrix" className="text-[10px] font-bold uppercase tracking-[0.22em] text-white/60 hover:text-white">Matrix <span aria-hidden="true">↗</span></Link>
+            {matrixSettingsToggle}
+          </div>
+          <AnimatePresence initial={false}>
+            {isMatrixTrayOpen && dashboardPreferenceReady ? (
+              <motion.div
+                key="matrix-dashboard-settings-tray"
+                initial={{ height: 0, opacity: 0, y: -6 }}
+                animate={{ height: matrixTrayHeight, opacity: 1, y: 0 }}
+                exit={{ height: 0, opacity: 0, y: -6 }}
+                transition={MATRIX_TRAY_TRANSITION}
+                className="overflow-hidden px-1"
+              >
+                <div ref={matrixTrayRef} className="pb-1">
+                  <MatrixSettingsTray
+                    activeView={matrixView}
+                    activeScope={matrixScope}
+                    matrixTags={state.matrixTags}
+                    onViewChange={handleMatrixViewChange}
+                    onScopeChange={handleMatrixScopeChange}
+                    dashboardCategory={dashboardCategory}
+                    onDashboardCategoryChange={(category) => {
+                      setDashboardCategory(category);
+                      setDashboardGroupIndexes((current) => ({ ...current, [category]: 0 }));
+                      setIsMatrixTrayOpen(false);
+                    }}
+                  />
+                </div>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+          {dashboardPreferenceReady ? (() => {
+            const slide = activeDashboardSlide;
+            const activeIndex = dashboardGroupIndexes[slide.title] ?? 0;
+            return <section className="min-w-0 space-y-2">
+              {state.loading ? <MatrixLoadingRows /> : slide.groups.length ? <>
+                <div ref={dashboardCarouselRef} key={slide.title} className="flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain scroll-smooth pb-1 [scrollbar-width:none] [scrollbar-color:transparent_transparent] [&::-webkit-scrollbar]:h-0 [&::-webkit-scrollbar]:hidden" onScroll={(event) => { const rail = event.currentTarget; const step = rail.firstElementChild?.getBoundingClientRect().width ?? rail.clientWidth; if (step) setDashboardGroupIndexes((current) => ({ ...current, [slide.title]: Math.max(0, Math.min(slide.groups.length - 1, Math.round(rail.scrollLeft / (step + 8)))) })); }}>
+                {slide.groups.map((group, index) => <div id={`matrix-dashboard-${slide.title}-${index}`} key={group.key} className="w-full shrink-0 snap-start overflow-hidden rounded-xl border border-white/[0.07] bg-white/[0.025] p-2">
+                  <MatrixGridCarousel groups={[group]} matrixView={slide.view} matrixScope={matrixScope} initialCardDensity="todo" todoRowDensity="compact" presentationMode="checkbox-only" persistCardDensity={false} onCompleteScheduledEvent={handleCompleteScheduledEvent} onOpenMealNutritionLog={openMealNutritionLog} onOpenFitnessWorkout={openFitnessWorkout} onOpenDueFitnessWorkout={openDueFitnessWorkout} onCompleteDueHabit={handleCompleteDueHabit} completingScheduledEventIds={completingScheduledEventIds} completingDueHabitIds={completingDueHabitIds} heldScheduledCompletionItemIds={heldMatrixReorderItemIds.scheduled} heldDueCompletionItemIds={heldMatrixReorderItemIds.due} />
+                </div>)}
+                </div>
+                {slide.groups.length > 1 ? <div className="mt-1.5 flex justify-center gap-1.5" role="group" aria-label={`${slide.title} groups`}>
+                  {slide.groups.map((group, index) => <button key={group.key} type="button" aria-label={`${slide.title}: ${group.title}`} aria-current={activeIndex === index ? "true" : undefined} onClick={() => { setDashboardGroupIndexes((current) => ({ ...current, [slide.title]: index })); document.getElementById(`matrix-dashboard-${slide.title}-${index}`)?.scrollIntoView({ block: "nearest", inline: "start", behavior: "smooth" }); }} className={cn("h-1.5 rounded-full transition-all", activeIndex === index ? "w-4 bg-white/80 shadow-[0_0_8px_rgba(255,255,255,0.25)]" : "w-1.5 bg-white/25 hover:bg-white/45")} />)}
+                </div> : null}
+              </> : <p className="py-2 text-xs text-white/40">Nothing scheduled yet</p>}
+            </section>;
+          })() : <MatrixLoadingRows />}
+        </section>
+      ) : null}
+      {variant !== "dashboard" ? <>
       {variant === "sheet" && settingsTriggerTarget
         ? createPortal(matrixSheetSettingsToggle, settingsTriggerTarget)
         : null}
@@ -9717,6 +10023,7 @@ export function MatrixContent({
             </div>
           )}
         </section>
+      </> : null}
     </>
   );
 

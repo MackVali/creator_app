@@ -10,6 +10,7 @@ import { AreasContainer } from "@/components/areas/AreasContainer";
 import { CommandPullRefreshShell } from "@/components/command/CommandPullRefreshShell";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { userHasAppManagerAccess } from "@/lib/auth/userRoles";
+import { MatrixContent } from "@/app/(app)/schedule/matrix/MatrixContent";
 
 export default function CommandTabContent() {
   const { user } = useAuth();
@@ -40,6 +41,10 @@ export default function CommandTabContent() {
                 <CommandCirclesSection ref={commandSectionRef} />
               </div>
             ) : null}
+
+            <div className="mx-auto w-full max-w-6xl px-3 pt-3 sm:px-4">
+              <MatrixContent variant="dashboard" />
+            </div>
           </div>
         </div>
       </main>
