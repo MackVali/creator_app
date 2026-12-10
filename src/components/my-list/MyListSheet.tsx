@@ -601,6 +601,7 @@ function sanitizeMyListManualRow(
 function canonicalTodoToMyListManualRow(
   todo: Todo,
   fallbackPriorityId: PriorityBucketId,
+  skillLookup: ReadonlyMap<string, SkillRow>,
 ): MyListManualRow | null {
   const metadata =
     todo.metadata &&
@@ -617,9 +618,17 @@ function canonicalTodoToMyListManualRow(
       completedAt: todo.completedAt,
       skillId: todo.skillId,
       skillName:
-        typeof metadata.skillName === "string" ? metadata.skillName : null,
+        typeof metadata.skillName === "string" && metadata.skillName.trim()
+          ? metadata.skillName
+          : todo.skillId
+            ? (skillLookup.get(todo.skillId)?.name ?? null)
+            : null,
       skillIcon:
-        typeof metadata.skillIcon === "string" ? metadata.skillIcon : "",
+        typeof metadata.skillIcon === "string" && metadata.skillIcon
+          ? metadata.skillIcon
+          : todo.skillId
+            ? (skillLookup.get(todo.skillId)?.icon ?? "")
+            : "",
       priorityId: todo.priorityId,
       dayBucketId: todo.dayBucketId,
       text: todo.title,
@@ -1760,7 +1769,7 @@ export function MyListSheet({
     sourceRect: CreatorXpBurstRect | null,
     xpContext: MyListTaskXpContext,
   ) => Promise<boolean> | boolean;
-  onTaskSkillSelect: (taskId: string, skill: SkillRow) => void;
+  onTaskSkillSelect: (taskId: string, skill: SkillRow) => Promise<boolean> | boolean;
 }) {
   const prefersReducedMotion = useReducedMotion();
   const isDesktopRail = presentationMode === "desktop-rail";
@@ -1890,6 +1899,7 @@ export function MyListSheet({
   const manualTitleInputRefs = useRef(new Map<string, HTMLInputElement>());
   const manualRowIdCounterRef = useRef(0);
   const manualRowsPersistenceRef = useRef<Promise<void>>(Promise.resolve());
+  const manualSkillVersionsRef = useRef(new Map<string, number>());
   const deletingManualRowIdsRef = useRef<Set<string>>(new Set());
   const previousOpenRef = useRef(open);
   const openSessionListSelectionRef = useRef({
@@ -2730,6 +2740,8 @@ export function MyListSheet({
               previous.priorityId !== row.priorityId ||
               previous.dayBucketId !== row.dayBucketId ||
               previous.skillId !== row.skillId ||
+              previous.skillName !== row.skillName ||
+              previous.skillIcon !== row.skillIcon ||
               previous.insertAfterRowKey !== row.insertAfterRowKey ||
               previousEntry.index !== nextEntry.index;
 
@@ -2746,6 +2758,10 @@ export function MyListSheet({
                 priorityId: row.priorityId,
                 dayBucketId: row.dayBucketId,
                 skillId: row.skillId,
+                metadata: {
+                  skillName: row.skillName,
+                  skillIcon: row.skillIcon,
+                },
                 sortOrder: nextEntry.index,
                 insertAfterRowKey: row.insertAfterRowKey,
               },
@@ -2930,7 +2946,11 @@ export function MyListSheet({
 
         const canonicalRows = todos
           .map((todo) =>
-            canonicalTodoToMyListManualRow(todo, defaultPriority.id),
+            canonicalTodoToMyListManualRow(
+              todo,
+              defaultPriority.id,
+              skillLookup,
+            ),
           )
           .filter((row): row is MyListManualRow => row !== null);
 
@@ -2983,7 +3003,7 @@ export function MyListSheet({
         handleVisibilityChange,
       );
     };
-  }, [defaultPriority.id, userId]);
+  }, [defaultPriority.id, skillLookup, userId]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -4945,17 +4965,43 @@ export function MyListSheet({
   }, [manualSkillSearch, skillCategories, skills]);
 
   const handleManualSkillSelect = useCallback(
-    (rowId: string, skill: SkillRow) => {
-      updateManualRow(rowId, {
-        skillId: skill.id,
-        skillName: skill.name?.trim() || "Untitled skill",
-        skillIcon: (skill.icon ?? "").trim() || "✦",
-      });
+    async (rowId: string, skill: SkillRow) => {
+      const version = (manualSkillVersionsRef.current.get(rowId) ?? 0) + 1;
+      manualSkillVersionsRef.current.set(rowId, version);
+      const previousRows = manualRows;
+      const previousRow = previousRows.find((row) => row.id === rowId);
+      const nextRows = previousRows.map((row) =>
+        row.id === rowId
+          ? {
+              ...row,
+              skillId: skill.id,
+              skillName: skill.name?.trim() || "Untitled skill",
+              skillIcon: (skill.icon ?? "").trim() || "✦",
+            }
+          : row,
+      );
+      setManualRows(nextRows);
+      writeStoredMyListManualRows(nextRows, defaultPriority.id);
+      try {
+        await persistManualRows(previousRows, nextRows);
+      } catch (error) {
+        console.error("Failed to persist My List todo skill", error);
+        if (previousRow && manualSkillVersionsRef.current.get(rowId) === version) {
+          setManualRows((currentRows) => {
+            const restoredRows = currentRows.map((row) =>
+              row.id === rowId ? previousRow : row,
+            );
+            writeStoredMyListManualRows(restoredRows, defaultPriority.id);
+            return restoredRows;
+          });
+        }
+        return;
+      }
       setActiveSkillPickerRowKey(null);
       setActiveDayPickerRowKey(null);
       setManualSkillSearch("");
     },
-    [updateManualRow],
+    [defaultPriority.id, manualRows, persistManualRows],
   );
 
   const handleTaskSkillSelect = useCallback(
@@ -4972,7 +5018,21 @@ export function MyListSheet({
           skillIcon: (skill.icon ?? "").trim() || "✦",
         },
       }));
-      onTaskSkillSelect(taskId, skill);
+      void Promise.resolve(onTaskSkillSelect(taskId, skill)).then((saved) => {
+        if (saved !== false) return;
+        setTaskOverrides((currentOverrides) => {
+          const currentOverride = currentOverrides[taskId];
+          if (!currentOverride) return currentOverrides;
+          const remaining = { ...currentOverride };
+          delete remaining.skillId;
+          delete remaining.skillName;
+          delete remaining.skillIcon;
+          const nextOverrides = { ...currentOverrides };
+          if (Object.keys(remaining).length === 0) delete nextOverrides[taskId];
+          else nextOverrides[taskId] = remaining;
+          return nextOverrides;
+        });
+      });
       setActiveSkillPickerRowKey(null);
       setActiveDayPickerRowKey(null);
       setManualSkillSearch("");
