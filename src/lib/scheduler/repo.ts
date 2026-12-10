@@ -646,7 +646,9 @@ export async function updateTaskSkill(
   return await supabase
     .from("tasks")
     .update({ skill_id: skillId } as never)
-    .eq("id", taskId);
+    .eq("id", taskId)
+    .select("id, skill_id")
+    .single();
 }
 
 export async function deleteStandaloneMyListTask({

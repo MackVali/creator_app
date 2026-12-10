@@ -416,6 +416,9 @@ export function GlobalMyList({
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [tasks, setTasks] = useState<TaskLite[]>([]);
+  const taskSkillWritesRef = useRef(new Map<string, Promise<void>>());
+  const taskSkillVersionsRef = useRef(new Map<string, number>());
+  const confirmedTaskSkillsRef = useRef(new Map<string, string | null>());
   const [pinnedSourceRows, setPinnedSourceRows] = useState<
     MyListPinnedSourceRow[]
   >([]);
@@ -1074,6 +1077,7 @@ export function GlobalMyList({
       });
       if (!active) return;
 
+      taskRows.forEach((task) => confirmedTaskSkillsRef.current.set(task.id, task.skill_id ?? null));
       setTasks(taskRows);
       setPinnedSourceRows(pinnedRowsResult.topLevelRows);
       setPinnedGoalRows(pinnedRowsResult.pinnedGoalRows);
@@ -1711,26 +1715,48 @@ export function GlobalMyList({
     [user?.id]
   );
 
-  const handleTaskSkillSelect = useCallback((taskId: string, skill: SkillRow) => {
+  const handleTaskSkillSelect = useCallback(async (taskId: string, skill: SkillRow) => {
+    const version = (taskSkillVersionsRef.current.get(taskId) ?? 0) + 1;
+    taskSkillVersionsRef.current.set(taskId, version);
+    if (!confirmedTaskSkillsRef.current.has(taskId)) {
+      confirmedTaskSkillsRef.current.set(taskId, tasks.find((item) => item.id === taskId)?.skill_id ?? null);
+    }
     setTasks((currentTasks) =>
-      currentTasks.map((item) =>
-        item.id === taskId
-          ? {
-              ...item,
-              skill_id: skill.id,
-              skill_icon: skill.icon ?? null,
-              skill_monument_id: skill.monument_id ?? null,
-            }
-          : item
-      )
+      currentTasks.map((item) => {
+        if (item.id !== taskId) return item;
+        return { ...item, skill_id: skill.id, skill_icon: skill.icon ?? null,
+          skill_monument_id: skill.monument_id ?? null };
+      })
     );
-
-    void updateTaskSkill(taskId, skill.id).then(({ error }) => {
-      if (error) {
-        console.error("Failed to persist My List task skill", error);
+    const previousWrite = taskSkillWritesRef.current.get(taskId) ?? Promise.resolve();
+    const write = previousWrite.catch(() => undefined).then(async () => {
+      const { data, error } = await updateTaskSkill(taskId, skill.id);
+      if (error) throw error;
+      if (data?.skill_id !== skill.id) {
+        throw new Error("Saved task skill does not match the selected skill");
       }
     });
-  }, []);
+    taskSkillWritesRef.current.set(taskId, write);
+    try {
+      await write;
+      confirmedTaskSkillsRef.current.set(taskId, skill.id);
+      return true;
+    } catch (error) {
+      console.error("Failed to persist My List task skill", error);
+      if (taskSkillVersionsRef.current.get(taskId) === version) {
+        const confirmedSkill = confirmedTaskSkillsRef.current.get(taskId) ?? null;
+        const confirmedSkillRow = skills.find((candidate) => candidate.id === confirmedSkill);
+        setTasks((currentTasks) => currentTasks.map((item) => item.id === taskId
+          ? { ...item, skill_id: confirmedSkill,
+              skill_icon: confirmedSkillRow?.icon ?? null,
+              skill_monument_id: confirmedSkillRow?.monument_id ?? null }
+          : item));
+      }
+      return false;
+    } finally {
+      if (taskSkillWritesRef.current.get(taskId) === write) taskSkillWritesRef.current.delete(taskId);
+    }
+  }, [skills, tasks]);
 
   const handleRemoveTask = useCallback(
     async (taskId: string) => {

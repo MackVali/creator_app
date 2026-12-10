@@ -9880,9 +9880,9 @@ export function MatrixContent({
   const matrixBody = (
     <>
       {variant === "dashboard" ? (
-        <section className="w-full min-w-0 space-y-3 rounded-2xl border border-white/[0.08] bg-black/20 px-3 py-3 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:px-4">
-          <div className="flex items-center justify-between">
-            <Link href="/schedule/matrix" className="text-[10px] font-bold uppercase tracking-[0.22em] text-white/60 hover:text-white">Matrix <span aria-hidden="true">↗</span></Link>
+        <section className="w-full min-w-0 space-y-3 text-white">
+          <div className="relative top-4 mb-3 mx-1 flex items-center justify-between sm:mx-0">
+            <Link href="/schedule/matrix" className="h-label app-dashboard-luxury-heading block transition-colors hover:text-white">Matrix</Link>
             {matrixSettingsToggle}
           </div>
           <AnimatePresence initial={false}>
@@ -9919,9 +9919,66 @@ export function MatrixContent({
             return <section className="min-w-0 space-y-2">
               {state.loading ? <MatrixLoadingRows /> : slide.groups.length ? <>
                 <div ref={dashboardCarouselRef} key={slide.title} className="flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain scroll-smooth pb-1 [scrollbar-width:none] [scrollbar-color:transparent_transparent] [&::-webkit-scrollbar]:h-0 [&::-webkit-scrollbar]:hidden" onScroll={(event) => { const rail = event.currentTarget; const step = rail.firstElementChild?.getBoundingClientRect().width ?? rail.clientWidth; if (step) setDashboardGroupIndexes((current) => ({ ...current, [slide.title]: Math.max(0, Math.min(slide.groups.length - 1, Math.round(rail.scrollLeft / (step + 8)))) })); }}>
-                {slide.groups.map((group, index) => <div id={`matrix-dashboard-${slide.title}-${index}`} key={group.key} className="w-full shrink-0 snap-start overflow-hidden rounded-xl border border-white/[0.07] bg-white/[0.025] p-2">
-                  <MatrixGridCarousel groups={[group]} matrixView={slide.view} matrixScope={matrixScope} initialCardDensity="todo" todoRowDensity="compact" presentationMode="checkbox-only" persistCardDensity={false} onCompleteScheduledEvent={handleCompleteScheduledEvent} onOpenMealNutritionLog={openMealNutritionLog} onOpenFitnessWorkout={openFitnessWorkout} onOpenDueFitnessWorkout={openDueFitnessWorkout} onCompleteDueHabit={handleCompleteDueHabit} completingScheduledEventIds={completingScheduledEventIds} completingDueHabitIds={completingDueHabitIds} heldScheduledCompletionItemIds={heldMatrixReorderItemIds.scheduled} heldDueCompletionItemIds={heldMatrixReorderItemIds.due} />
-                </div>)}
+                {slide.groups.map((group, index) => {
+                  const dashboardItems = [
+                    ...group.scheduledItems.map((event) => ({
+                      key: event.instance.id,
+                      title: event.title,
+                      glyph: event.glyph || group.emoji || "•",
+                      completed: isMatrixEventCompleted(event),
+                      onToggle: (source: MatrixXpSourceCapture) => handleCompleteScheduledEvent(
+                        event.instance.id,
+                        isMatrixEventCompleted(event) ? "scheduled" : "completed",
+                        {
+                          xpSourceRect: source.rect,
+                          xpSourceOrigin: source.origin,
+                        }
+                      ),
+                      time: (() => {
+                        const start = Date.parse(event.instance.start_utc ?? event.instance.scheduled_at);
+                        return Number.isFinite(start)
+                          ? new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone }).format(start)
+                          : null;
+                      })(),
+                    })),
+                    ...group.unscheduledDueItems.map((item) => ({
+                      key: `${item.kind}:${item.id}`,
+                      title: item.name,
+                      glyph: item.kind === "habit" ? item.habit.glyph : item.routine.glyph,
+                      completed: isMatrixDueItemCompleted(item),
+                      onToggle: (source: MatrixXpSourceCapture) => {
+                        if (item.kind === "habit") {
+                          return handleCompleteDueHabit(item.habit.id, isMatrixDueHabitCompleted(item.habit), source);
+                        }
+                        const targetHabit = item.routine.habits.find((habit) => !habit.completed);
+                        return targetHabit
+                          ? handleCompleteDueHabit(targetHabit.id, Boolean(targetHabit.completed), source)
+                          : false;
+                      },
+                      time: null,
+                    })),
+                  ].slice(0, 6);
+                  const totalItemCount = group.scheduledItems.length + group.unscheduledDueItems.length;
+                  return <div id={`matrix-dashboard-${slide.title}-${index}`} key={group.key} className="w-full shrink-0 snap-start px-0.5">
+                    <div className="mb-2 flex items-center gap-2 border-b border-white/[0.08] pb-2">
+                      {group.emoji ? <span className="text-sm" aria-hidden="true">{group.emoji}</span> : null}
+                      <h3 className="text-sm font-semibold tracking-wide text-white/90">{group.title}</h3>
+                      <span className="text-[11px] tabular-nums text-white/35">{totalItemCount}</span>
+                    </div>
+                    <div className="max-h-48 space-y-0.5 overflow-y-auto pr-1">
+                      {dashboardItems.map((item) => <MatrixTodoRow
+                        key={item.key}
+                        title={item.title}
+                        glyph={item.glyph}
+                        completed={item.completed}
+                        density="default"
+                        meta={item.time}
+                        onToggle={item.onToggle}
+                      />)}
+                      {totalItemCount > dashboardItems.length ? <p className="pl-[30px] pt-1 text-[11px] text-white/40">+{totalItemCount - dashboardItems.length} more</p> : null}
+                    </div>
+                  </div>;
+                })}
                 </div>
                 {slide.groups.length > 1 ? <div className="mt-1.5 flex justify-center gap-1.5" role="group" aria-label={`${slide.title} groups`}>
                   {slide.groups.map((group, index) => <button key={group.key} type="button" aria-label={`${slide.title}: ${group.title}`} aria-current={activeIndex === index ? "true" : undefined} onClick={() => { setDashboardGroupIndexes((current) => ({ ...current, [slide.title]: index })); document.getElementById(`matrix-dashboard-${slide.title}-${index}`)?.scrollIntoView({ block: "nearest", inline: "start", behavior: "smooth" }); }} className={cn("h-1.5 rounded-full transition-all", activeIndex === index ? "w-4 bg-white/80 shadow-[0_0_8px_rgba(255,255,255,0.25)]" : "w-1.5 bg-white/25 hover:bg-white/45")} />)}
