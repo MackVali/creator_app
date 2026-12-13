@@ -9069,6 +9069,24 @@ export function MatrixContent({
     const loadRequestId = ++matrixLoadRequestIdRef.current;
 
     async function loadMatrix() {
+      const loaderStartedAt = performance.now();
+      const measureRequest = <T,>(label: string, request: PromiseLike<T>) => {
+        const startedAt = performance.now();
+        return Promise.resolve(request).finally(() => {
+          console.info(`[Matrix perf] request ${label}: ${(performance.now() - startedAt).toFixed(1)}ms`);
+        });
+      };
+      const logCpuDuration = (label: string, startedAt: number) => {
+        console.info(`[Matrix perf] CPU ${label}: ${(performance.now() - startedAt).toFixed(1)}ms`);
+      };
+      const measureCpu = <T,>(label: string, operation: () => T): T => {
+        const startedAt = performance.now();
+        try {
+          return operation();
+        } finally {
+          logCpuDuration(label, startedAt);
+        }
+      };
       const supabase = getSupabaseBrowser();
       if (!supabase) {
         setState({
@@ -9088,7 +9106,7 @@ export function MatrixContent({
       try {
         setState((current) => ({ ...current, loading: true, error: null }));
 
-        const { data: instanceData, error: instanceError } = await supabase
+        const { data: instanceData, error: instanceError } = await measureRequest("schedule_instances", supabase
           .from("schedule_instances")
           .select(
             "id, source_id, source_type, start_utc, end_utc, duration_min, status, completed_at, weight_snapshot, event_name, project_name, time_block_id, day_type_time_block_id, window_id, energy_resolved, metadata"
@@ -9098,23 +9116,33 @@ export function MatrixContent({
           .in("status", ["scheduled", "in_progress", "completed"])
           .lt("start_utc", dayEnd.toISOString())
           .gt("end_utc", dayStart.toISOString())
-          .order("start_utc", { ascending: true });
+          .order("start_utc", { ascending: true }));
 
         if (instanceError) throw instanceError;
 
         const instances = (instanceData ?? []) as ScheduleInstance[];
         const taskIds = collectMatrixScheduledTaskIds(instances);
-        const taskResult = taskIds.length
-          ? await supabase
+        const timeBlockIds = Array.from(
+          new Set(
+            instances
+              .map((item) => item.time_block_id)
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+        const dayTypeTimeBlockIds = Array.from(
+          new Set(
+            instances
+              .map((item) => item.day_type_time_block_id)
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+        const taskResultPromise = measureRequest("scheduled tasks", taskIds.length
+          ? supabase
               .from("tasks")
               .select("id, project_id, name, stage, skill_id, priority, completed_at")
               .eq("user_id", userId)
               .in("id", taskIds)
-          : { data: [], error: null };
-
-        if (taskResult.error) throw taskResult.error;
-
-        const scheduledTasks = (taskResult.data ?? []) as TaskRow[];
+          : Promise.resolve({ data: [], error: null }));
         const windowsForDatePromise = (async () => {
           const params = new URLSearchParams();
           params.set("dayKey", dayKey);
@@ -9134,6 +9162,7 @@ export function MatrixContent({
           console.error("Failed to load Matrix Time Blocks", error);
           return [] as MatrixMealTimeBlockWindow[];
         });
+        const measuredWindowsForDatePromise = measureRequest("windows API", windowsForDatePromise);
         const nutritionMealsPromise = (async () => {
           const params = new URLSearchParams();
           params.set("start", dayStart.toISOString());
@@ -9153,37 +9182,16 @@ export function MatrixContent({
           console.error("Failed to load Matrix Nutrition meals", error);
           return [] as MatrixNutritionMealCompletionRow[];
         });
-        const projectIds = collectMatrixScheduledProjectIds({
-          instances,
-          tasks: scheduledTasks,
-        });
-        const scheduledHabitIds = new Set(
-          instances
-            .filter((item) => item.source_type === "HABIT")
-            .map((item) => normalizeMatrixSourceId(item.source_id))
-            .filter(Boolean)
-        );
-        const timeBlockIds = Array.from(
-          new Set(
-            instances
-              .map((item) => item.time_block_id)
-              .filter((id): id is string => Boolean(id))
-          )
-        );
-        const dayTypeTimeBlockIds = Array.from(
-          new Set(
-            instances
-              .map((item) => item.day_type_time_block_id)
-              .filter((id): id is string => Boolean(id))
-          )
-        );
+        const measuredNutritionMealsPromise = measureRequest("nutrition API", nutritionMealsPromise);
 
         const monumentsPromise = getMonumentsForUser(userId).catch((error) => {
           console.error("Failed to load Matrix monuments", error);
           return [] as Monument[];
         });
+        const measuredMonumentsPromise = measureRequest("monuments", monumentsPromise);
 
         const [
+          taskResult,
           allHabitsResult,
           goalResult,
           skillResult,
@@ -9196,47 +9204,62 @@ export function MatrixContent({
           nutritionMeals,
         ] =
           await Promise.all([
-            supabase
+            taskResultPromise,
+            measureRequest("habits", supabase
               .from("habits")
               .select(
                 "id, name, created_at, updated_at, last_completed_at, current_streak_days, longest_streak_days, habit_type, memo_capture_config, duration_minutes, energy, recurrence, recurrence_days, recurrence_mode, anchor_type, anchor_value, anchor_start_date, skill_id, goal_id, completion_target, location_context_id, daylight_preference, window_edge_preference, next_due_override, routine_id, routine_position"
               )
               .eq("user_id", userId)
-              .is("circle_id", null),
-            supabase
+              .is("circle_id", null)),
+            measureRequest("goals", supabase
               .from("goals")
               .select("id, name, monument_id")
-              .eq("user_id", userId),
-            supabase
+              .eq("user_id", userId)),
+            measureRequest("skills", supabase
               .from("skills")
               .select("id, name, monument_id, icon")
-              .eq("user_id", userId),
-            timeBlockIds.length
+              .eq("user_id", userId)),
+            measureRequest("time blocks", timeBlockIds.length
               ? supabase
                   .from("time_blocks")
                   .select("id, label, start_local, end_local")
                   .eq("user_id", userId)
                   .in("id", timeBlockIds)
-              : Promise.resolve({ data: [], error: null }),
-            dayTypeTimeBlockIds.length
+              : Promise.resolve({ data: [], error: null })),
+            measureRequest("day-type time blocks by ID", dayTypeTimeBlockIds.length
               ? supabase
                   .from("day_type_time_blocks")
                   .select("id, time_block_id, energy")
                   .eq("user_id", userId)
                   .in("id", dayTypeTimeBlockIds)
-              : Promise.resolve({ data: [], error: null }),
-            timeBlockIds.length
+              : Promise.resolve({ data: [], error: null })),
+            measureRequest("day-type time blocks by block", timeBlockIds.length
               ? supabase
                   .from("day_type_time_blocks")
                   .select("id, time_block_id, energy")
                   .eq("user_id", userId)
                   .in("time_block_id", timeBlockIds)
-              : Promise.resolve({ data: [], error: null }),
-            loadMatrixTags(supabase, userId),
-            monumentsPromise,
-            windowsForDatePromise,
-            nutritionMealsPromise,
+              : Promise.resolve({ data: [], error: null })),
+            measureRequest("Matrix tags", loadMatrixTags(supabase, userId)),
+            measuredMonumentsPromise,
+            measuredWindowsForDatePromise,
+            measuredNutritionMealsPromise,
           ]);
+
+        if (taskResult.error) throw taskResult.error;
+
+        const scheduledTasks = (taskResult.data ?? []) as TaskRow[];
+        const projectIds = collectMatrixScheduledProjectIds({
+          instances,
+          tasks: scheduledTasks,
+        });
+        const scheduledHabitIds = new Set(
+          instances
+            .filter((item) => item.source_type === "HABIT")
+            .map((item) => normalizeMatrixSourceId(item.source_id))
+            .filter(Boolean)
+        );
 
         if (allHabitsResult.error) throw allHabitsResult.error;
         if (goalResult.error) throw goalResult.error;
@@ -9267,14 +9290,14 @@ export function MatrixContent({
         );
         const [routineResult, projectResult, habitCompletionResult] =
           await Promise.all([
-            routineIds.length
+            measureRequest("routines", routineIds.length
               ? supabase
                   .from("habit_routines")
                   .select("id, name, description, icon")
                   .eq("user_id", userId)
                   .in("id", routineIds)
-              : Promise.resolve({ data: [], error: null }),
-            allProjectIds.length
+              : Promise.resolve({ data: [], error: null })),
+            measureRequest("projects", allProjectIds.length
               ? supabase
                   .from("projects")
                   .select(
@@ -9292,15 +9315,15 @@ export function MatrixContent({
                   )
                   .eq("user_id", userId)
                   .in("id", allProjectIds)
-              : Promise.resolve({ data: [], error: null }),
-            allHabitIds.length
+              : Promise.resolve({ data: [], error: null })),
+            measureRequest("habit completion days", allHabitIds.length
               ? supabase
                   .from("habit_completion_days")
                   .select("habit_id")
                   .eq("user_id", userId)
                   .eq("completion_day", creatorDay.creatorDayDate)
                   .in("habit_id", allHabitIds)
-              : Promise.resolve({ data: [], error: null }),
+              : Promise.resolve({ data: [], error: null })),
           ]);
 
         if (routineResult.error) throw routineResult.error;
@@ -9318,6 +9341,7 @@ export function MatrixContent({
             dueHabitCompletionOverridesRef.current
           );
 
+        const mapConstructionStartedAt = performance.now();
         const skillIdToMonumentId = new Map<string, string>();
         const skillIdToIcon = new Map<string, string>();
         const skillLookup = new Map<string, SkillRow>();
@@ -9414,7 +9438,9 @@ export function MatrixContent({
             dayTypeTimeBlockByTimeBlockId.set(row.time_block_id, row);
           }
         }
+        logCpuDuration("map construction", mapConstructionStartedAt);
 
+        const scheduledEventConstructionStartedAt = performance.now();
         const rawEvents = buildSharedMatrixEvents({
           instances,
           projects: projectMap,
@@ -9459,7 +9485,9 @@ export function MatrixContent({
             scheduledTodayHabitIds.add(habitId);
           }
         }
+        logCpuDuration("scheduled event construction", scheduledEventConstructionStartedAt);
 
+        const dueHabitStartedAt = performance.now();
         const dueHabitRows = allHabitRows.filter(
           (habit) =>
             isHabitDueToday(habit, today, timeZone) ||
@@ -9518,10 +9546,13 @@ export function MatrixContent({
             };
           })
           .sort((a, b) => a.name.localeCompare(b.name));
+        logCpuDuration("due-habit filtering and transformation", dueHabitStartedAt);
+        const buildDueItemsStartedAt = performance.now();
         const unscheduledDueItems = buildMatrixDueItems({
           habits: unscheduledDueHabits,
           routines: routineMap,
         });
+        logCpuDuration("buildMatrixDueItems", buildDueItemsStartedAt);
 
         if (!cancelled && loadRequestId === matrixLoadRequestIdRef.current) {
           const effectiveScheduledEvents =
@@ -9540,42 +9571,42 @@ export function MatrixContent({
             loading: false,
             error: null,
             matrixTags,
-            eventGroups: groupByMonument({
+            eventGroups: measureCpu("scheduled monument grouping", () => groupByMonument({
               items: effectiveScheduledEvents,
               monuments,
-            }),
-            unscheduledDueHabitGroups: groupByMonument({
+            })),
+            unscheduledDueHabitGroups: measureCpu("due-habit monument grouping", () => groupByMonument({
               items: effectiveUnscheduledDueItems,
               monuments,
-            }),
-            skillEventGroups: groupBySkill({
+            })),
+            skillEventGroups: measureCpu("scheduled skill grouping", () => groupBySkill({
               items: effectiveScheduledEvents,
               skills: skillLookup,
-            }),
-            skillUnscheduledDueHabitGroups: groupBySkill({
+            })),
+            skillUnscheduledDueHabitGroups: measureCpu("due-habit skill grouping", () => groupBySkill({
               items: effectiveUnscheduledDueItems,
               skills: skillLookup,
-            }),
-            blockEventGroups: groupEventsByBlock({
+            })),
+            blockEventGroups: measureCpu("scheduled block grouping", () => groupEventsByBlock({
               items: effectiveScheduledEvents,
               timeBlocks: timeBlockMap,
               dayTypeTimeBlockById,
               dayTypeTimeBlockByTimeBlockId,
-            }),
+            })),
             blockUnscheduledDueHabitGroups:
-              groupUnscheduledDueHabitsByNoBlock(effectiveUnscheduledDueItems),
-            typeEventGroups: groupByType({
+              measureCpu("due-habit block grouping", () => groupUnscheduledDueHabitsByNoBlock(effectiveUnscheduledDueItems)),
+            typeEventGroups: measureCpu("scheduled type grouping", () => groupByType({
               items: effectiveScheduledEvents,
               skills: skillLookup,
               getTypeGroupKey: getMatrixEventTypeGroupKey,
               sortItems: sortMatrixScheduledItems,
-            }),
-            typeUnscheduledDueHabitGroups: groupByType({
+            })),
+            typeUnscheduledDueHabitGroups: measureCpu("due-habit type grouping", () => groupByType({
               items: effectiveUnscheduledDueItems,
               skills: skillLookup,
               getTypeGroupKey: getMatrixDueItemTypeGroupKey,
               sortItems: sortMatrixDueItems,
-            }),
+            })),
             dayLabel: formatDayLabel(today, timeZone),
           });
         }
@@ -9593,6 +9624,8 @@ export function MatrixContent({
                     : "Failed to load Matrix.",
           });
         }
+      } finally {
+        logCpuDuration("total loader", loaderStartedAt);
       }
     }
 
@@ -9917,7 +9950,7 @@ export function MatrixContent({
             const slide = activeDashboardSlide;
             const activeIndex = dashboardGroupIndexes[slide.title] ?? 0;
             return <section className="min-w-0 space-y-2">
-              {state.loading ? <MatrixLoadingRows /> : slide.groups.length ? <>
+              {state.loading && !slide.groups.length ? <MatrixLoadingRows /> : slide.groups.length ? <>
                 <div ref={dashboardCarouselRef} key={slide.title} className="flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain scroll-smooth pb-1 [scrollbar-width:none] [scrollbar-color:transparent_transparent] [&::-webkit-scrollbar]:h-0 [&::-webkit-scrollbar]:hidden" onScroll={(event) => { const rail = event.currentTarget; const step = rail.firstElementChild?.getBoundingClientRect().width ?? rail.clientWidth; if (step) setDashboardGroupIndexes((current) => ({ ...current, [slide.title]: Math.max(0, Math.min(slide.groups.length - 1, Math.round(rail.scrollLeft / (step + 8)))) })); }}>
                 {slide.groups.map((group, index) => {
                   const dashboardItems = [

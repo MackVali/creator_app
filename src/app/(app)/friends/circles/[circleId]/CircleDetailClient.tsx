@@ -25,7 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { MonumentGoalsList } from "@/components/monuments/MonumentGoalsList";
-import { Card } from "@/components/ui/card";
+import { MonumentRelatedHabits } from "@/components/monuments/MonumentRelatedHabits";
 import {
   segmentedToggleActiveClassName,
   segmentedToggleButtonClassName,
@@ -37,6 +37,10 @@ import { cn } from "@/lib/utils";
 type CircleDetailClientProps = {
   circleId: string;
 };
+
+type CircleHabits = NonNullable<
+  Parameters<typeof MonumentRelatedHabits>[0]["circleHabits"]
+>;
 
 type Circle = {
   id: string;
@@ -487,8 +491,10 @@ export default function CircleDetailClient({
 }: CircleDetailClientProps) {
   const detailSurfaceRef = useRef<HTMLElement | null>(null);
   const detailScrollRef = useRef<HTMLElement | null>(null);
+  const circleRequestRef = useRef<AbortController | null>(null);
   const [circle, setCircle] = useState<Circle | null>(null);
   const [members, setMembers] = useState<CircleMember[]>([]);
+  const [circleHabits, setCircleHabits] = useState<CircleHabits>([]);
   const [ownerSkills, setOwnerSkills] = useState<OwnerSkillOption[]>([]);
   const [ownerLocationContexts, setOwnerLocationContexts] = useState<
     OwnerLocationContextOption[]
@@ -520,7 +526,12 @@ export default function CircleDetailClient({
   const [circleView, setCircleView] = useState<CircleView>("goals");
 
   const loadCircle = useCallback(
-    async (signal?: AbortSignal) => {
+    async () => {
+      circleRequestRef.current?.abort();
+      const controller = new AbortController();
+      circleRequestRef.current = controller;
+      const { signal } = controller;
+
       try {
         setIsLoading(true);
         setError(null);
@@ -543,10 +554,13 @@ export default function CircleDetailClient({
         const data = (await response.json()) as {
           circle: Circle;
           viewerCanManageMembers?: boolean;
+          habits: CircleHabits;
           ownerSkills?: OwnerSkillOption[];
           ownerLocationContexts?: OwnerLocationContextOption[];
           members?: CircleMember[];
         };
+
+        if (signal.aborted) return;
 
         setCircle(data.circle);
         setMembers(
@@ -560,19 +574,16 @@ export default function CircleDetailClient({
             ),
           })),
         );
+        setCircleHabits(data.habits ?? []);
         setOwnerSkills(data.ownerSkills ?? []);
         setOwnerLocationContexts(data.ownerLocationContexts ?? []);
         setViewerCanManageMembers(data.viewerCanManageMembers ?? false);
       } catch (loadError) {
-        if (
-          loadError instanceof DOMException &&
-          loadError.name === "AbortError"
-        ) {
-          return;
-        }
+        if (signal.aborted) return;
 
         setCircle(null);
         setMembers([]);
+        setCircleHabits([]);
         setOwnerSkills([]);
         setOwnerLocationContexts([]);
         setViewerCanManageMembers(false);
@@ -582,7 +593,8 @@ export default function CircleDetailClient({
             : "Unable to load circle.",
         );
       } finally {
-        if (!signal?.aborted) {
+        if (!signal.aborted) {
+          circleRequestRef.current = null;
           setIsLoading(false);
         }
       }
@@ -609,12 +621,10 @@ export default function CircleDetailClient({
   }, [circleId]);
 
   useEffect(() => {
-    const controller = new AbortController();
-
-    void loadCircle(controller.signal);
+    void loadCircle();
 
     return () => {
-      controller.abort();
+      circleRequestRef.current?.abort();
     };
   }, [loadCircle]);
 
@@ -1047,25 +1057,34 @@ export default function CircleDetailClient({
   );
 
   const title = circle?.name ?? "Household";
-  const headerTitle = `${title} Circle`;
 
   return (
     <main
       ref={detailSurfaceRef}
-      className="mx-auto mt-0 w-full max-w-4xl space-y-4 px-4 pb-[calc(8rem+env(safe-area-inset-bottom,0px))] pt-1 text-white sm:pt-1.5"
+      className="mx-auto mt-0 flex min-h-[100dvh] w-full max-w-6xl flex-col gap-2 bg-black px-2 pb-[calc(8rem+env(safe-area-inset-bottom,0px))] pt-2 text-white sm:gap-5 sm:px-6 sm:pt-4 lg:px-8"
     >
-      <section className="rounded-2xl border border-white/[0.08] bg-[#101114] px-3 py-2 shadow-lg shadow-black/25 backdrop-blur-xl">
-        <Link
-          href="/friends"
-          aria-label="Back to friends"
-          className="inline-flex min-w-0 items-center gap-2 text-white/50 transition hover:text-white"
-        >
-          <ChevronLeft className="h-5 w-5 shrink-0" aria-hidden="true" />
-          <span className="truncate text-xs font-semibold uppercase tracking-[0.22em] text-white/45">
-            {headerTitle}
-          </span>
-        </Link>
-      </section>
+      <header className="relative w-full px-3 py-1.5 text-white sm:px-4 sm:py-2">
+        <div className="relative z-40 flex min-w-0 items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="min-w-0 truncate text-3xl font-semibold uppercase tracking-tight text-white sm:text-4xl">
+              {title}
+            </h1>
+            {circle?.description ? (
+              <p className="mt-1 line-clamp-2 max-w-2xl text-sm leading-5 text-white/50">
+                {circle.description}
+              </p>
+            ) : null}
+          </div>
+          <Link
+            href="/friends"
+            aria-label="Back to Circles"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1 rounded-md text-[10px] font-semibold uppercase tracking-[0.12em] text-white/70 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25 sm:w-auto"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Circles</span>
+          </Link>
+        </div>
+      </header>
 
       {isLoading ? (
         <section className="rounded-2xl border border-white/[0.085] bg-[#111216] p-5 shadow-xl shadow-black/30 backdrop-blur-xl">
@@ -1104,60 +1123,68 @@ export default function CircleDetailClient({
       ) : null}
 
       {circle && !error ? (
-        <section className="relative min-h-[260px] overflow-visible rounded-2xl border border-white/[0.085] bg-[#0D0E11] p-4 shadow-lg shadow-black/30 backdrop-blur-xl sm:p-5">
-          <div className="relative z-10 space-y-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-white/35">
-                  Circle Roadmap
-                </p>
-                <h2 className="mt-1 truncate text-base font-semibold text-white">
-                  {circle.icon_emoji ? `${circle.icon_emoji} ` : ""}
-                  {circle.name}
-                </h2>
-              </div>
-              <div
-                className={segmentedToggleContainerClassName}
-                aria-label="Circle view"
-              >
-                {(
-                  [
-                    { value: "goals", label: "GOAL GRID" },
-                    { value: "roadmap", label: "ROADMAP" },
-                  ] as const
-                ).map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setCircleView(option.value)}
-                    className={cn(
-                      segmentedToggleButtonClassName,
-                      circleView === option.value
-                        ? segmentedToggleActiveClassName
-                        : segmentedToggleInactiveClassName
-                    )}
-                    aria-pressed={circleView === option.value}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+        <section className="relative min-h-[150px] w-full overflow-visible px-2 py-2 sm:min-h-[260px] sm:px-0 sm:py-0">
+          <header className="relative z-10 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              className={segmentedToggleContainerClassName}
+              role="group"
+              aria-label="Circle view"
+            >
+              {(
+                [
+                  { value: "goals", label: "GOAL GRID" },
+                  { value: "roadmap", label: "ROADMAP" },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setCircleView(option.value)}
+                  className={cn(
+                    segmentedToggleButtonClassName,
+                    circleView === option.value
+                      ? segmentedToggleActiveClassName
+                      : segmentedToggleInactiveClassName,
+                  )}
+                  aria-pressed={circleView === option.value}
+                >
+                  {option.label}
+                </button>
+              ))}
             </div>
+          </header>
+          <div className="relative z-10 mt-2 overflow-visible sm:mt-4">
             <MonumentGoalsList
               sourceType="circle"
               circleId={circle.id}
               monumentView={circleView}
               roadmapEmptyState={
-                <Card className="rounded-2xl border border-white/5 bg-[#111520] p-4 text-center text-sm text-[#A7B0BD] shadow-[0_6px_24px_rgba(0,0,0,0.35)]">
+                <p className="px-2 py-4 text-center text-sm text-neutral-400">
                   No goals or habits linked to this Circle yet.
-                </Card>
+                </p>
               }
             />
           </div>
         </section>
       ) : null}
 
-      <section className="grid gap-3 md:grid-cols-2">
+      {circle && !error ? (
+        <div className="relative z-[1] flex min-w-0 flex-col gap-2 sm:gap-5 lg:gap-6">
+          <MonumentRelatedHabits
+            sourceType="circle"
+            circleId={circle.id}
+            circleOwnerId={circle.owner_user_id}
+            sourceLabel={circle.name}
+            circleHabits={circleHabits}
+            circleOwnerSkills={ownerSkills}
+            circleHabitsLoading={isLoading}
+            circleHabitsError={error}
+            onCircleHabitsRefresh={loadCircle}
+          />
+        </div>
+      ) : null}
+
+      <section className="grid w-full gap-3 md:grid-cols-2">
         {sections.map((section) => {
           const Icon = section.Icon;
           const showInviteControls = section.title === "Active Members";
@@ -1432,7 +1459,7 @@ export default function CircleDetailClient({
         })}
       </section>
 
-      <section className="rounded-2xl border border-white/[0.085] bg-[#0D0E11] p-5 shadow-lg shadow-black/30 backdrop-blur-xl">
+      <section className="w-full rounded-2xl border border-white/[0.085] bg-[#0D0E11] p-5 shadow-lg shadow-black/30 backdrop-blur-xl">
         <div className="flex items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-white/70 ring-1 ring-white/10">
             <LockKeyhole className="h-5 w-5" aria-hidden="true" />

@@ -54,8 +54,38 @@ import {
 interface MonumentRelatedHabitsProps {
   monumentId?: string;
   areaId?: string;
-  sourceType?: "monument" | "area";
+  circleId?: string;
+  circleOwnerId?: string;
+  sourceType?: "monument" | "area" | "circle";
   sourceLabel?: string;
+  circleHabits?: Array<{
+    id: string;
+    name: string | null;
+    created_at: string;
+    updated_at: string;
+    last_completed_at: string | null;
+    current_streak_days: number | null;
+    recurrence: string | null;
+    recurrence_days: number[] | null;
+    recurrence_mode: string | null;
+    anchor_type: string | null;
+    anchor_value: string | number | null;
+    anchor_start_date: string | null;
+    next_due_override: string | null;
+    habit_type: string | null;
+    memo_capture_config: Database["public"]["Tables"]["habits"]["Row"]["memo_capture_config"];
+    skill_id: string | null;
+    routine_id: string | null;
+    routine_position?: number | null;
+  }>;
+  circleOwnerSkills?: Array<{
+    id: string;
+    name: string;
+    icon?: string | null;
+  }>;
+  circleHabitsLoading?: boolean;
+  circleHabitsError?: string | null;
+  onCircleHabitsRefresh?: () => Promise<void>;
 }
 
 interface RelatedSkillSummary {
@@ -573,8 +603,15 @@ async function fetchRoutineMetadataById(
 export function MonumentRelatedHabits({
   monumentId,
   areaId,
+  circleId,
+  circleOwnerId,
   sourceType = "monument",
   sourceLabel,
+  circleHabits,
+  circleOwnerSkills,
+  circleHabitsLoading = false,
+  circleHabitsError,
+  onCircleHabitsRefresh,
 }: MonumentRelatedHabitsProps) {
   const supabase = getSupabaseBrowser();
   const toast = useToastHelpers();
@@ -600,10 +637,11 @@ export function MonumentRelatedHabits({
   const [completionError, setCompletionError] = useState<string | null>(null);
   const [relatedHabitCardDensity, setRelatedHabitCardDensity] =
     useState<RelatedHabitCardDensity>("small");
-  const sourceId = sourceType === "area" ? areaId : monumentId;
-  const sourceNoun = sourceType === "area" ? "area" : "monument";
+  const sourceId =
+    sourceType === "circle" ? circleId : sourceType === "area" ? areaId : monumentId;
+  const sourceNoun = sourceType === "circle" ? "circle" : sourceType === "area" ? "area" : "monument";
   const relationLabel =
-    sourceLabel ?? (sourceType === "area" ? "area" : "monument");
+    sourceLabel ?? (sourceType === "circle" ? "circle" : sourceType === "area" ? "area" : "monument");
   const [completedRelatedHabitIds, setCompletedRelatedHabitIds] = useState<
     Set<string>
   >(() => new Set());
@@ -660,7 +698,7 @@ export function MonumentRelatedHabits({
   );
   const loadedRelatedHabitsMonumentIdRef = useRef<string | null>(null);
   const isRelatedHabitListView =
-    sourceType === "area" || sourceType === "monument";
+    sourceType === "area" || sourceType === "monument" || sourceType === "circle";
   const relatedHabitGridClass = isRelatedHabitListView
     ? "flex w-full flex-col gap-0.5"
     : relatedHabitCardDensity === "small"
@@ -714,10 +752,13 @@ export function MonumentRelatedHabits({
         {
           routineId: routine.id,
         },
-        { preserveDrawer: { type: "routine", id: routine.id } }
+        {
+          circleId: sourceType === "circle" ? sourceId : null,
+          preserveDrawer: { type: "routine", id: routine.id },
+        }
       );
     },
-    [fabCreation]
+    [fabCreation, sourceId, sourceType]
   );
   const handleRelatedHabitAdd = useCallback(() => {
     const defaultSkillId =
@@ -1082,7 +1123,7 @@ export function MonumentRelatedHabits({
         ? relatedHabitPagePanelRefs.current[page.id]
         : null;
 
-      return panelElement ? Math.ceil(panelElement.scrollHeight) : null;
+      return panelElement ? panelElement.offsetHeight : null;
     },
     [relatedHabitPages]
   );
@@ -1116,21 +1157,26 @@ export function MonumentRelatedHabits({
       currentHeight === nextHeight ? currentHeight : nextHeight
     );
   }, [activeRelatedHabitPageIndex, getRelatedHabitPageHeight]);
+  const hasRelatedHabitPager =
+    !habitsLoading && !habitsError && relatedHabits.length > 0;
 
   useLayoutEffect(() => {
-    if (relatedHabitPages.length === 0) {
-      activeRelatedHabitPageIndexRef.current = 0;
-      setActiveRelatedHabitPageIndex(0);
-      setRelatedHabitPageHeight(null);
-      return;
-    }
+    const frame = requestAnimationFrame(() => {
+      if (relatedHabitPages.length === 0) {
+        activeRelatedHabitPageIndexRef.current = 0;
+        setActiveRelatedHabitPageIndex(0);
+        setRelatedHabitPageHeight(null);
+        return;
+      }
 
-    if (activeRelatedHabitPageIndexRef.current >= relatedHabitPages.length) {
-      handleRelatedHabitPageChange(relatedHabitPages.length - 1);
-      return;
-    }
+      if (activeRelatedHabitPageIndexRef.current >= relatedHabitPages.length) {
+        handleRelatedHabitPageChange(relatedHabitPages.length - 1);
+        return;
+      }
 
-    measureActiveRelatedHabitPage();
+      measureActiveRelatedHabitPage();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [
     handleRelatedHabitPageChange,
     measureActiveRelatedHabitPage,
@@ -1138,6 +1184,8 @@ export function MonumentRelatedHabits({
   ]);
 
   useLayoutEffect(() => {
+    if (!hasRelatedHabitPager) return;
+
     const viewportElement = relatedHabitPagerRef.current;
     if (!viewportElement) return;
 
@@ -1164,10 +1212,13 @@ export function MonumentRelatedHabits({
       resizeObserver?.disconnect();
       window.removeEventListener("resize", measureViewportWidth);
     };
-  }, []);
+  }, [hasRelatedHabitPager]);
 
   useLayoutEffect(() => {
-    measureActiveRelatedHabitPage();
+    const frame = requestAnimationFrame(() => {
+      measureActiveRelatedHabitPage();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [
     activeRelatedHabitPageIndex,
     collapsingCompletedRelatedHabitIds,
@@ -1849,11 +1900,12 @@ export function MonumentRelatedHabits({
             recurrence: habit.recurrence,
             skillId: habit.skillId,
             routineId: habit.routineId,
+            circleId: sourceType === "circle" ? sourceId : null,
           },
         });
       }, RELATED_HABIT_LONG_PRESS_MS);
     },
-    [cancelRelatedHabitLongPress, fabCreation, pendingRelatedHabitIds]
+    [cancelRelatedHabitLongPress, fabCreation, pendingRelatedHabitIds, sourceId, sourceType]
   );
 
   const handleRelatedHabitDoubleClick = useCallback(
@@ -1917,14 +1969,18 @@ export function MonumentRelatedHabits({
         }
       }
 
-      setRefreshVersion((current) => current + 1);
+      if (sourceType === "circle") {
+        void onCircleHabitsRefresh?.();
+      } else {
+        setRefreshVersion((current) => current + 1);
+      }
     };
 
     window.addEventListener("creator:entity-saved", handleCreatorEntitySaved);
     return () => {
       window.removeEventListener("creator:entity-saved", handleCreatorEntitySaved);
     };
-  }, []);
+  }, [onCircleHabitsRefresh, sourceType]);
 
   const handleNewRoutineHabitRevealComplete = useCallback(
     (routineId: string, habitId: string) => {
@@ -1956,6 +2012,11 @@ export function MonumentRelatedHabits({
       setCompletionError(null);
       setCompletionLoading(false);
 
+      if (sourceType === "circle" && circleHabitsLoading) {
+        if (!shouldPreserveRelatedHabitState) setHabitsLoading(true);
+        return;
+      }
+
       if (!shouldPreserveRelatedHabitState) {
         setHabitsLoading(true);
         setRelatedHabits([]);
@@ -1979,6 +2040,43 @@ export function MonumentRelatedHabits({
             loadedRelatedHabitsMonumentIdRef.current = sourceId;
             setRelatedHabits([]);
           }
+          return;
+        }
+
+        if (sourceType === "circle") {
+          if (circleHabitsError) throw new Error(circleHabitsError);
+
+          const habits = circleHabits ?? [];
+          const skillById = new Map<string, RelatedSkillSummary>(
+            (circleOwnerSkills ?? []).map((skill) => [
+              skill.id,
+              {
+                id: skill.id,
+                name: skill.name,
+                icon: skill.icon ?? null,
+              },
+            ])
+          );
+          const routineIds = habits
+            .map((habit) => habit.routine_id)
+            .filter((id): id is string => id !== null);
+          const routineById = await fetchRoutineMetadataById(
+            supabase,
+            circleOwnerId ?? userId,
+            routineIds
+          );
+
+          if (cancelled) return;
+          const formattedHabits = habits
+            .map((habit) => formatHabitRecord(habit, skillById, routineById))
+            .filter((habit): habit is HabitSummary => habit !== null);
+
+          loadedRelatedHabitsMonumentIdRef.current = sourceId;
+          setRelatedHabitSkillIds([]);
+          setCompletionLoading(
+            shouldPreserveRelatedHabitState ? false : formattedHabits.length > 0
+          );
+          setRelatedHabits(formattedHabits);
           return;
         }
 
@@ -2146,6 +2244,11 @@ export function MonumentRelatedHabits({
     supabase,
     authReady,
     user,
+    circleOwnerId,
+    circleHabits,
+    circleOwnerSkills,
+    circleHabitsLoading,
+    circleHabitsError,
   ]);
 
   useEffect(() => {
@@ -2188,7 +2291,7 @@ export function MonumentRelatedHabits({
               >
                 <Plus className="h-4 w-4" strokeWidth={2} aria-hidden />
               </button>
-            ) : (
+            ) : sourceType !== "circle" ? (
               <button
               type="button"
               aria-label={
@@ -2208,7 +2311,7 @@ export function MonumentRelatedHabits({
                 <Grid3x3 className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden />
               )}
             </button>
-            )}
+            ) : null}
           </div>
         </div>
       </CardHeader>
@@ -2233,7 +2336,7 @@ export function MonumentRelatedHabits({
           <p className="text-xs text-white/60">{habitsError}</p>
         ) : relatedHabits.length === 0 ? (
           <div className={relatedHabitGridClass}>
-            {sourceType === "area"
+            {(sourceType === "area" || sourceType === "circle")
               ? null
               : renderRelatedHabitAddCard({
                   isSmall: isSmallRelatedHabitDensity,
@@ -2249,9 +2352,7 @@ export function MonumentRelatedHabits({
               ref={relatedHabitPagerRef}
               className="relative w-full overflow-hidden touch-pan-y transition-[height] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
               style={
-                relatedHabitPageHeight
-                  ? { height: relatedHabitPageHeight }
-                  : undefined
+                relatedHabitPageHeight ? { height: relatedHabitPageHeight } : undefined
               }
               onPointerDown={handleRelatedHabitPagerPointerDown}
               onPointerUp={handleRelatedHabitPagerPointerEnd}
@@ -2522,7 +2623,7 @@ export function MonumentRelatedHabits({
                             </div>
                           );
                         })}
-                        {sourceType === "area"
+                        {(sourceType === "area" || sourceType === "circle")
               ? null
               : renderRelatedHabitAddCard({
                   isSmall: isSmallRelatedHabitDensity,

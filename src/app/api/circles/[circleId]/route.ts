@@ -13,7 +13,7 @@ const memberColumns =
   "id, circle_id, user_id, role, status, invited_by_user_id, skill_constraint_ids, location_context_ids, created_at, updated_at";
 
 const habitColumns =
-  "id, circle_id, name, habit_type, memo_capture_config, recurrence, recurrence_days, recurrence_mode, anchor_type, anchor_value, anchor_start_date, next_due_override, last_completed_at, current_streak_days, skill_id, routine_id, duration_minutes, created_at, updated_at";
+  "id, circle_id, name, habit_type, memo_capture_config, recurrence, recurrence_days, recurrence_mode, anchor_type, anchor_value, anchor_start_date, next_due_override, last_completed_at, current_streak_days, skill_id, routine_id, routine_position, duration_minutes, created_at, updated_at";
 
 type CircleType = "HOUSEHOLD" | "TEAM" | "CLIENTS" | "STUDIO" | "CUSTOM";
 
@@ -59,6 +59,7 @@ type CircleHabitRow = {
   current_streak_days: number | null;
   skill_id: string | null;
   routine_id: string | null;
+  routine_position: number | null;
   duration_minutes: number | null;
   created_at: string;
   updated_at: string;
@@ -294,7 +295,7 @@ export async function GET(_request: Request, context: CircleDetailParams) {
   const { data: habits, error: habitsError } = await supabase
     .from("habits")
     .select(habitColumns)
-    .eq("circle_id", circleId)
+    .eq("circle_id", circle.id)
     .order("created_at", { ascending: false })
     .returns<CircleHabitRow[]>();
 
