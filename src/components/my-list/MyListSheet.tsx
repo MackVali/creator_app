@@ -15,6 +15,7 @@ import {
   type TouchEvent as ReactTouchEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   AutoScrollActivator,
   closestCenter,
@@ -1807,6 +1808,7 @@ export function MyListSheet({
   const [areCustomListsLoaded, setAreCustomListsLoaded] = useState(false);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [isListSelectorOpen, setIsListSelectorOpen] = useState(false);
+  const [listSelectorPosition, setListSelectorPosition] = useState({ top: 0, left: 0 });
   const [isCreateListOpen, setIsCreateListOpen] = useState(false);
   const [newListName, setNewListName] = useState("");
   const [isCreatingList, setIsCreatingList] = useState(false);
@@ -1937,6 +1939,7 @@ export function MyListSheet({
   > | null>(null);
   const defaultPriority = resolveQuickCreateMediumPriorityMetadata();
   const listSelectorContainerRef = useRef<HTMLDivElement | null>(null);
+  const listSelectorTriggerRef = useRef<HTMLButtonElement | null>(null);
   const monumentRows = useMemo(
     () =>
       (monuments ?? [])
@@ -2074,32 +2077,35 @@ export function MyListSheet({
     if (isCreateListOpen) createListInputRef.current?.focus();
   }, [isCreateListOpen]);
   useEffect(() => {
-    if (!isListSelectorOpen && !isCreateListOpen) return;
+    if (!isCreateListOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      setIsListSelectorOpen(false);
       setIsCreateListOpen(false);
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [isCreateListOpen, isListSelectorOpen]);
+  }, [isCreateListOpen]);
   useEffect(() => {
-    if (!isListSelectorOpen && !isCreateListOpen) return;
+    if (!isListSelectorOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setIsListSelectorOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [isListSelectorOpen]);
+  useEffect(() => {
+    if (!isCreateListOpen) return;
     const closeOnPointerDown = (event: PointerEvent) => {
       const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.closest("[data-my-list-list-selector]") ||
-          listSelectorContainerRef.current?.contains(target))
-      ) {
+      if (target instanceof HTMLElement && listSelectorContainerRef.current?.contains(target)) {
         return;
       }
-      setIsListSelectorOpen(false);
       setIsCreateListOpen(false);
     };
     window.addEventListener("pointerdown", closeOnPointerDown);
     return () => window.removeEventListener("pointerdown", closeOnPointerDown);
-  }, [isCreateListOpen, isListSelectorOpen]);
+  }, [isCreateListOpen]);
   const manualReorderSensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
@@ -2300,15 +2306,6 @@ export function MyListSheet({
   const selectedListSelectorItem = selectedList
     ? getListSelectorItem(selectedList)
     : null;
-  const selectedListName = selectedListSelectorItem?.label ?? "My List";
-  const selectedListIdentity = selectedList
-    ? parseMyListSystemKey(selectedList.systemKey)
-    : null;
-  const selectedListHeaderIcon =
-    selectedListIdentity?.kind === "area" ||
-    selectedListIdentity?.kind === "monument"
-      ? selectedListSelectorItem?.icon ?? null
-      : null;
   const isSelectedGroceryList =
     selectedList?.systemKey === MY_LIST_GROCERY_SYSTEM_KEY;
   const listSelectorSections = useMemo<MyListSelectorSection[]>(() => {
@@ -2377,6 +2374,7 @@ export function MyListSheet({
       { id: "lists", label: "Lists", items: listItems },
     ].filter((section) => section.items.length > 0);
   }, [customLists, getListSelectorItem, monumentRows]);
+  const selectedListName = selectedListSelectorItem?.label ?? "My List";
   const manualRowInputPlaceholder = isSelectedGroceryList
     ? "Add item"
     : "To-do";
@@ -6390,7 +6388,6 @@ export function MyListSheet({
       setIsMonumentLensActive(false);
       setNewListName("");
       setIsCreateListOpen(false);
-      setIsListSelectorOpen(false);
     } catch (error) {
       console.error("Failed to create My List list", error);
     } finally {
@@ -6549,7 +6546,7 @@ export function MyListSheet({
             My List
           </span>
         </button>
-      ) : !isDesktopRail && isExpanded ? (
+      ) : isExpanded ? (
         <button
           type="button"
           aria-label="Close My List"
@@ -6655,36 +6652,39 @@ export function MyListSheet({
             ) : null}
             <div ref={setMatrixSettingsTriggerTarget} className="flex" />
           </div>
-          <h2 className="text-center text-[0.72rem] font-semibold leading-none tracking-[0.08em] text-white/90">
+          <h2 className="mx-auto flex min-h-7 max-w-[calc(100%-6.5rem)] items-center justify-center text-center text-[0.72rem] font-semibold leading-none tracking-[0.08em] text-white/90">
             {activeView === "list" ? (
               <button
+                ref={listSelectorTriggerRef}
                 type="button"
-                aria-label="Select list"
+                aria-label={`Select list, current list: ${selectedListName}`}
+                aria-haspopup="dialog"
                 aria-expanded={isListSelectorOpen}
-                data-my-list-list-selector
                 onClick={(event) => {
                   event.stopPropagation();
                   setIsCreateListOpen(false);
-                  setIsListSelectorOpen((value) => !value);
+                  const triggerRect = listSelectorTriggerRef.current?.getBoundingClientRect();
+                  if (triggerRect) {
+                    const pickerWidth = Math.min(304, window.innerWidth - 32);
+                    setListSelectorPosition({
+                      top: triggerRect.bottom + 6,
+                      left: Math.max(
+                        16,
+                        Math.min(
+                          triggerRect.left + (triggerRect.width - pickerWidth) / 2,
+                          window.innerWidth - pickerWidth - 16,
+                        ),
+                      ),
+                    });
+                  }
+                  setIsListSelectorOpen(true);
                 }}
-                className="inline-flex h-7 items-center gap-1 rounded-lg px-2 outline-none hover:bg-white/[0.055] focus-visible:ring-2 focus-visible:ring-white/35"
+                className="inline-flex h-7 max-w-full items-center gap-1 rounded-full border border-white/[0.09] bg-[#171719] px-3 text-[0.72rem] font-semibold tracking-[0.04em] text-white/90 outline-none transition hover:bg-[#222225] focus-visible:ring-2 focus-visible:ring-white/25"
               >
-                {selectedListHeaderIcon ? (
-                  <span
-                    className="flex shrink-0 items-center justify-center"
-                    aria-hidden="true"
-                  >
-                    {selectedListHeaderIcon}
-                  </span>
-                ) : null}
-                <span className="max-w-[10rem] truncate">
-                  {selectedListName}
-                </span>
-                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                <span className="max-w-[10rem] truncate">{selectedListName}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-white/55" aria-hidden="true" />
               </button>
-            ) : (
-              "MATRIX"
-            )}
+            ) : "MATRIX"}
           </h2>
           {activeView === "list" ? (
             <div className="absolute right-4 top-1/2 flex -translate-y-1/2 items-center gap-1 sm:right-5">
@@ -6773,132 +6773,31 @@ export function MyListSheet({
               </button>
             </div>
           ) : null}
-          {activeView === "list" && (isListSelectorOpen || isCreateListOpen) ? (
+          {activeView === "list" && isCreateListOpen ? (
             <div
               ref={listSelectorContainerRef}
-              data-my-list-list-selector
-              className="absolute left-1/2 top-[calc(100%+0.45rem)] z-50 w-[min(21rem,calc(100vw-1rem))] -translate-x-1/2 overflow-hidden rounded-[1.15rem] border border-white/[0.105] bg-[#101012]/88 p-1.5 shadow-[0_18px_52px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
+              className="absolute right-3 top-[calc(100%+0.35rem)] z-50 w-[min(19rem,calc(100vw-1rem))] rounded-xl border border-[var(--border)] bg-[#242426] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.45)] sm:right-5"
               onClick={(event) => event.stopPropagation()}
             >
-              {isCreateListOpen ? (
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void handleCreateList();
-                  }}
-                  className="space-y-2 p-1.5"
-                >
-                  <label
-                    htmlFor="my-list-name"
-                    className="block text-[0.68rem] font-medium text-white/70"
-                  >
-                    List name
-                  </label>
-                  <input
-                    ref={createListInputRef}
-                    id="my-list-name"
-                    value={newListName}
-                    maxLength={MY_LIST_NAME_MAX_LENGTH}
-                    onChange={(event) => setNewListName(event.target.value)}
-                    className="h-9 w-full rounded-lg border border-white/12 bg-black/35 px-3 text-sm text-white outline-none placeholder:text-white/30 focus:border-white/30"
-                    placeholder="Groceries"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsCreateListOpen(false);
-                        setNewListName("");
-                      }}
-                      className="h-8 rounded-lg px-3 text-xs text-white/60 hover:bg-white/[0.06]"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={!newListName.trim() || isCreatingList}
-                      className="h-8 rounded-lg bg-white px-3 text-xs font-semibold text-black disabled:opacity-40"
-                    >
-                      {isCreatingList ? "Creating…" : "Create"}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div
-                  role="menu"
-                  aria-label="My List lists"
-                  className="max-h-[min(27rem,calc(100vh-9rem))] overflow-y-auto overscroll-contain py-1 [-webkit-overflow-scrolling:touch]"
-                >
-                  {listSelectorSections.map((section) => (
-                    <div key={section.id} className="py-1">
-                      <div className="px-3 pb-1 pt-2 text-[0.63rem] font-semibold uppercase leading-none tracking-[0.14em] text-white/36">
-                        {section.label}
-                      </div>
-                      <div className="overflow-hidden rounded-[0.9rem] bg-white/[0.028]">
-                        {section.items.map((item, index) => (
-                          <button
-                            key={item.id ?? "default"}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={selectedListId === item.id}
-                            onClick={() => {
-                              openSessionListSelectionRef.current.manuallySelected = true;
-                              setSelectedListId(item.id);
-                              setActiveView("list");
-                              if (item.id) {
-                                setIsDayLensActive(false);
-                                setIsMonumentLensActive(false);
-                              }
-                              setIsListSelectorOpen(false);
-                            }}
-                            className={clsx(
-                              "group flex min-h-11 w-full items-center gap-3 px-3 text-left text-[0.92rem] text-white/88 outline-none transition hover:bg-white/[0.065] focus-visible:bg-white/[0.075]",
-                              index > 0 &&
-                                "border-t border-white/[0.065]",
-                              selectedListId === item.id &&
-                                "bg-white/[0.045] text-white",
-                            )}
-                          >
-                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[0.7rem] bg-black/24 text-[1.02rem] text-white/72 ring-1 ring-white/[0.06]">
-                              {item.icon}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate font-medium leading-5">
-                              {item.label}
-                            </span>
-                            <span className="flex h-6 w-6 shrink-0 items-center justify-center text-white/62">
-                              {selectedListId === item.id ? (
-                                <Check
-                                  className="h-4 w-4"
-                                  strokeWidth={2.1}
-                                  aria-hidden="true"
-                                />
-                              ) : null}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsListSelectorOpen(false);
-                      setIsCreateListOpen(true);
-                    }}
-                    className="mt-1 flex min-h-11 w-full items-center gap-3 rounded-[0.9rem] px-3 text-left text-[0.92rem] font-medium text-white/84 outline-none transition hover:bg-white/[0.065] focus-visible:bg-white/[0.075]"
-                  >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[0.7rem] bg-white/[0.07] text-white/78 ring-1 ring-white/[0.08]">
-                      <Plus
-                        className="h-4 w-4"
-                        strokeWidth={2.2}
-                        aria-hidden="true"
-                      />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">New List</span>
-                  </button>
+              <form
+                onSubmit={(event) => { event.preventDefault(); void handleCreateList(); }}
+                className="space-y-2 p-1.5"
+              >
+                <label htmlFor="my-list-name" className="block text-[0.68rem] font-medium text-white/70">List name</label>
+                <input
+                  ref={createListInputRef}
+                  id="my-list-name"
+                  value={newListName}
+                  maxLength={MY_LIST_NAME_MAX_LENGTH}
+                  onChange={(event) => setNewListName(event.target.value)}
+                  className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--subtle-surface)] px-3 text-sm text-white outline-none placeholder:text-white/30 focus:border-white/30"
+                  placeholder="Groceries"
+                />
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => { setIsCreateListOpen(false); setNewListName(""); }} className="h-8 rounded-lg px-3 text-xs text-white/60 hover:bg-white/[0.06]">Cancel</button>
+                  <button type="submit" disabled={!newListName.trim() || isCreatingList} className="h-8 rounded-lg bg-white px-3 text-xs font-semibold text-black disabled:opacity-40">{isCreatingList ? "Creating…" : "Create"}</button>
                 </div>
-              )}
+              </form>
             </div>
           ) : null}
         </div>
@@ -9006,6 +8905,84 @@ export function MyListSheet({
           )}
         </div>
       </motion.div>
+      {typeof document !== "undefined"
+        ? createPortal(
+            <AnimatePresence>
+              {isListSelectorOpen ? (
+                <motion.div
+                  className="fixed inset-0 z-[200] bg-transparent"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
+                  onClick={() => setIsListSelectorOpen(false)}
+                >
+                  <motion.section
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Choose a My List list"
+                    className="fixed flex max-h-[min(22rem,60vh)] w-[min(17.5rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-[#1c1c1f] text-white shadow-[0_10px_28px_rgba(0,0,0,0.38)]"
+                    style={listSelectorPosition}
+                    initial={prefersReducedMotion ? false : { y: -4, opacity: 0.96 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    exit={prefersReducedMotion ? undefined : { y: -3, opacity: 0.96 }}
+                    transition={{ duration: prefersReducedMotion ? 0 : 0.14, ease: [0.22, 1, 0.36, 1] }}
+                    onClick={(event) => event.stopPropagation()}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onTouchStart={(event) => event.stopPropagation()}
+                  >
+                    <div className="min-h-0 overflow-y-auto overscroll-contain p-1.5 [-webkit-overflow-scrolling:touch]">
+                      {listSelectorSections.map((section) => (
+                        <section key={section.id} className="mb-1 last:mb-0">
+                          <h4 className="pb-0.5 pl-11 pr-2 pt-1 text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-white/40">
+                            {section.label}
+                          </h4>
+                          <div>
+                            {section.items.map((item) => {
+                              const selected = selectedListId === item.id;
+                              return (
+                                <button
+                                  key={item.id ?? "default"}
+                                  type="button"
+                                  aria-current={selected ? "true" : undefined}
+                                  onClick={() => {
+                                    openSessionListSelectionRef.current.manuallySelected = true;
+                                    setSelectedListId(item.id);
+                                    setActiveView("list");
+                                    if (item.id) {
+                                      setIsDayLensActive(false);
+                                      setIsMonumentLensActive(false);
+                                    }
+                                    setIsListSelectorOpen(false);
+                                  }}
+                                  className={clsx(
+                                    "flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-[0.9375rem] text-white/78 outline-none transition-colors hover:bg-white/[0.055] focus-visible:bg-white/[0.07]",
+                                    selected && "bg-white/[0.06] text-white",
+                                  )}
+                                >
+                                  <span className="flex h-7 w-7 shrink-0 items-center justify-center text-white/75 [&>svg]:h-4 [&>svg]:w-4">
+                                    {item.icon}
+                                  </span>
+                                  <span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
+                                  <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                                    {selected ? (
+                                      <Check className="h-3.5 w-3.5 text-white/60" strokeWidth={2} aria-hidden="true" />
+                                    ) : null}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  </motion.section>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>,
+            document.body,
+          )
+        : null}
     </motion.aside>
   );
 }

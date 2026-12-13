@@ -72,8 +72,6 @@ import {
   type CreatorXpBurstRect,
 } from "@/lib/effects/creatorXpBurstBus";
 import {
-  HABIT_TYPE_LABELS,
-  HABIT_TYPE_ORDER,
   normalizeCampaignPriority,
   normalizeHabitBucket,
   normalizePriority,
@@ -83,7 +81,6 @@ import {
   sortHabitRoadmapItems,
   sortGlobalPriorityItems,
   type GlobalPriorityRoadmapItem,
-  type HabitBucketId,
   type PriorityBucketId,
   type RoadmapHabitItem,
   type RoadmapPriorityGoal,
@@ -2386,166 +2383,6 @@ function MonumentPriorityRoadmapSkeletonRow({
   );
 }
 
-function getCircleRoadmapHabitFabOriginRect(element: HTMLElement) {
-  const rect = element.getBoundingClientRect();
-  const styles = window.getComputedStyle(element);
-
-  return {
-    top: rect.top,
-    left: rect.left,
-    width: rect.width,
-    height: rect.height,
-    borderRadius: styles.borderRadius,
-    backgroundColor: styles.backgroundColor,
-    backgroundImage: styles.backgroundImage,
-    boxShadow: styles.boxShadow,
-  };
-}
-
-function getCircleRoadmapHabitIdentity(habit: RoadmapHabitItem) {
-  return habit.skillIcon?.trim() || (habit.habitType === "CHORE" ? "◆" : "✦");
-}
-
-function getCircleRoadmapHabitRowClass(habitType?: string | null): string {
-  const normalized = (habitType ?? "").trim().toUpperCase();
-  if (normalized === "CHORE") {
-    return cn(
-      "!bg-[radial-gradient(circle_at_10%_-25%,rgba(159,18,57,0.30),transparent_58%),linear-gradient(135deg,rgba(31,9,12,0.98)_0%,rgba(76,18,27,0.94)_48%,rgba(111,26,39,0.70)_100%)]",
-      "border-black/70 shadow-[0_10px_22px_-20px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.04)]"
-    );
-  }
-  if (normalized === "SYNC" || normalized === "MEMO") {
-    return "border-black/70 bg-[radial-gradient(circle_at_12%_-20%,rgba(226,232,240,0.25),transparent_58%),linear-gradient(135deg,rgba(82,82,91,0.96)_0%,rgba(113,113,122,0.90)_48%,rgba(161,161,170,0.74)_100%)] shadow-[0_10px_22px_-20px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.055)]";
-  }
-  if (normalized === "PRACTICE") {
-    return cn(
-      "!bg-[radial-gradient(circle_at_6%_-14%,rgba(79,70,229,0.22),transparent_60%),linear-gradient(142deg,rgba(8,9,20,0.98)_0%,rgba(24,27,51,0.95)_46%,rgba(50,55,92,0.68)_100%)]",
-      "border-black/70 shadow-[0_10px_22px_-20px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.04)]"
-    );
-  }
-  return cn(
-    "bg-[radial-gradient(circle_at_18%_-24%,rgba(255,255,255,0.055),transparent_54%),linear-gradient(145deg,rgba(10,11,14,0.98)_0%,rgba(17,18,22,0.96)_58%,rgba(24,26,31,0.88)_100%)]",
-    "border-black/70 shadow-[0_16px_34px_-28px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,255,255,0.035)]"
-  );
-}
-
-function CircleHabitRoadmap({
-  items,
-  error,
-  onHabitEdit,
-}: {
-  items: RoadmapHabitItem[];
-  error: string | null;
-  onHabitEdit: (habit: RoadmapHabitItem, element: HTMLElement) => void;
-}) {
-  const itemsByType = useMemo(() => {
-    const grouped = new Map<HabitBucketId, RoadmapHabitItem[]>(
-      HABIT_TYPE_ORDER.map((habitType) => [habitType, []])
-    );
-
-    for (const item of sortHabitRoadmapItems(items)) {
-      grouped.get(item.habitType)?.push(item);
-    }
-
-    return grouped;
-  }, [items]);
-
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-5">
-        <h2 className="text-[11px] font-semibold uppercase text-white/35">
-          Circle Habit Roadmap
-        </h2>
-      </div>
-      <section className="overflow-hidden rounded-[20px] border border-black/70 bg-[linear-gradient(135deg,rgba(255,255,255,0.075),rgba(113,113,122,0.10)_30%,rgba(24,24,27,0.34)_62%,rgba(255,255,255,0.035))] p-px shadow-[inset_0_1px_0_rgba(255,255,255,0.035),0_14px_36px_rgba(0,0,0,0.34)] sm:rounded-[22px]">
-        <div className="rounded-[19px] border border-black/60 bg-zinc-950/80 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04),inset_0_0_22px_rgba(255,255,255,0.018),inset_0_-18px_30px_rgba(0,0,0,0.34)] sm:rounded-[21px] sm:p-4">
-          {error ? <p className="mb-2 px-1 text-xs text-red-200/85">{error}</p> : null}
-          {items.length === 0 ? (
-            <p className="rounded-[16px] border border-black/60 bg-black/25 px-3 py-3 text-xs font-medium text-zinc-500">
-              No Circle Habits yet.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {HABIT_TYPE_ORDER.map((habitType) => {
-                const bucketItems = itemsByType.get(habitType) ?? [];
-
-                return (
-                  <div key={habitType} className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 px-1">
-                      <p className="text-[10px] font-semibold uppercase leading-none tracking-normal text-zinc-600">
-                        {HABIT_TYPE_LABELS[habitType]}
-                      </p>
-                      <span className="text-[10px] font-semibold leading-none text-zinc-700">
-                        {bucketItems.length}
-                      </span>
-                    </div>
-                    <div className="min-h-8 overflow-hidden rounded-[16px] border border-black/60 bg-black/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)]">
-                      {bucketItems.length === 0 ? (
-                        <div className="min-h-8 px-2 py-2 text-[11px] font-medium text-zinc-800">
-                          Empty
-                        </div>
-                      ) : (
-                        bucketItems.map((habit) => {
-                          const isLightTypeRow =
-                            habit.habitType === "SYNC" ||
-                            habit.rawHabitType?.trim().toUpperCase() === "MEMO";
-
-                          return (
-                            <button
-                              key={habit.id}
-                              type="button"
-                              onClick={(event) =>
-                                onHabitEdit(habit, event.currentTarget)
-                              }
-                              className={cn(
-                                "flex min-h-10 w-full items-center gap-2 border-b border-black/40 px-2 py-1.5 text-left transition last:border-b-0 hover:brightness-110 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/15 sm:px-2.5",
-                                getCircleRoadmapHabitRowClass(
-                                  habit.rawHabitType ?? habit.habitType
-                                )
-                              )}
-                            >
-                              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-black/60 bg-white/[0.04] text-[11px] font-semibold text-white/88 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-                                {getCircleRoadmapHabitIdentity(habit)}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-[13px] font-semibold leading-tight text-white/90">
-                                  {habit.name}
-                                </span>
-                                <span className="mt-0.5 block truncate text-[10px] font-medium uppercase tracking-normal text-white/35">
-                                  {habit.recurrenceMode ?? "Unscheduled"}
-                                  {habit.currentStreakDays
-                                    ? ` / ${habit.currentStreakDays} day streak`
-                                    : ""}
-                                </span>
-                              </span>
-                              {habit.globalOrder ? (
-                                <span
-                                  className={cn(
-                                    "shrink-0 text-[11px] font-semibold leading-none",
-                                    isLightTypeRow
-                                      ? "text-zinc-100/72"
-                                      : "text-zinc-500"
-                                  )}
-                                >
-                                  #{habit.globalOrder}
-                                </span>
-                              ) : null}
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </section>
-    </div>
-  );
-}
-
 export function MonumentGoalsList({
   monumentId,
   sourceType = "monument",
@@ -2807,7 +2644,8 @@ export function MonumentGoalsList({
   );
   const isAreaOrMonumentGoalLibrary =
     resolvedSourceType === "area" ||
-    resolvedSourceType === "monument";
+    resolvedSourceType === "monument" ||
+    resolvedSourceType === "circle";
 
   const goalGridClass =
     isAreaOrMonumentGoalLibrary && goalLibraryView === "list"
@@ -4919,30 +4757,6 @@ export function MonumentGoalsList({
       [closeGoalDetailAfterFabOpen]
     );
 
-  const handleCircleHabitRoadmapEdit = useCallback(
-    (habit: RoadmapHabitItem, element: HTMLElement) => {
-      setFabEditTarget({
-        entityType: "HABIT",
-        entityId: habit.id,
-        title: habit.name,
-        originRect: getCircleRoadmapHabitFabOriginRect(element),
-        habitSnapshot: {
-          name: habit.name,
-          habitType: habit.rawHabitType ?? habit.habitType,
-          recurrence: habit.recurrenceMode,
-          durationMinutes: habit.durationMinutes,
-          energy: habit.energy,
-          goalId: habit.goalId,
-          skillId: habit.skillId,
-          routineId: habit.routineId,
-          circleId: habit.circleId ?? null,
-          lastCompletedAt: habit.lastCompletedAt,
-        },
-      });
-    },
-    []
-  );
-
   const handleCampaignAddGoal = useCallback(
     (campaignId: string) => {
       creationContext?.requestGoalCreation(null, campaignId, {
@@ -6398,19 +6212,7 @@ export function MonumentGoalsList({
       resolvedSourceType === "circle" ||
       resolvedSourceType === "area" ? (
         visibleMonumentPriorityRoadmapItems.length === 0 ? (
-          resolvedSourceType === "circle" && circleHabitRoadmapItems.length > 0 ? (
-            <div
-              className={`${GOAL_REVEAL_CLASS} ${GOAL_GRID_MIN_HEIGHT_CLASS} space-y-3.5 sm:space-y-4`}
-            >
-              <CircleHabitRoadmap
-                items={circleHabitRoadmapItems}
-                error={circleHabitRoadmapError}
-                onHabitEdit={handleCircleHabitRoadmapEdit}
-              />
-            </div>
-          ) : (
-            roadmapEmptyContent
-          )
+          roadmapEmptyContent
         ) : (
           <div
             className={`${GOAL_REVEAL_CLASS} ${GOAL_GRID_MIN_HEIGHT_CLASS} space-y-3.5 sm:space-y-4`}
@@ -6437,13 +6239,6 @@ export function MonumentGoalsList({
               onDragEnd={handleMonumentPriorityDragEnd}
               onCampaignGoalDragEnd={handleMonumentCampaignGoalDragEnd}
             />
-            {resolvedSourceType === "circle" ? (
-              <CircleHabitRoadmap
-                items={circleHabitRoadmapItems}
-                error={circleHabitRoadmapError}
-                onHabitEdit={handleCircleHabitRoadmapEdit}
-              />
-            ) : null}
             {openRoadmapGoalCard}
           </div>
         )
@@ -6820,8 +6615,6 @@ export function MonumentGoalsList({
     activeViewLoading,
     goals,
     goalCampaignCards,
-    circleHabitRoadmapItems,
-    circleHabitRoadmapError,
     goalsRoadmapViewHeight,
     goalsRoadmapViewportWidth,
     goalsRoadmapTrackTransform,
@@ -6866,7 +6659,6 @@ export function MonumentGoalsList({
     handleMonumentPriorityGoalLongPressEdit,
     handleMonumentPriorityDragEnd,
     handleMonumentCampaignGoalDragEnd,
-    handleCircleHabitRoadmapEdit,
     handleProjectEditOpen,
     handleTaskEditOpen,
     handleTaskToggleCompletion,

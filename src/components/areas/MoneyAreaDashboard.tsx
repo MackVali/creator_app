@@ -2223,25 +2223,48 @@ function PendingRecurringOccurrenceRow({
           </p>
         </div>
 
-        <span
-          className="font-mono text-sm font-semibold tabular-nums"
-          style={{
-            color: isOutflow
-              ? MONEY_SEMANTIC_COLORS.negative
-              : MONEY_SEMANTIC_COLORS.positive,
-          }}
-        >
-          {visualAmount}
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={
+              isConfirming ||
+              (!occurrence.account_id && accountId === NO_ACCOUNT_VALUE)
+            }
+            onClick={() =>
+              onConfirm(
+                occurrence.account_id ??
+                  (accountId === NO_ACCOUNT_VALUE ? null : accountId)
+              )
+            }
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#35483B] bg-[#29382F] text-[#A9C5AE] transition-colors hover:bg-[#334439] disabled:opacity-35"
+          >
+            {isConfirming ? (
+              <LoaderCircle className="h-3 w-3 animate-spin" />
+            ) : (
+              <Check className="h-3 w-3" />
+            )}
+          </button>
+
+          <span
+            className="font-mono text-sm font-semibold tabular-nums"
+            style={{
+              color: isOutflow
+                ? MONEY_SEMANTIC_COLORS.negative
+                : MONEY_SEMANTIC_COLORS.positive,
+            }}
+          >
+            {visualAmount}
+          </span>
+        </div>
       </div>
 
-      {!occurrence.account_id ? (
-        <div className="mt-2 flex items-center gap-2">
+      {!occurrence.account_id && (
+        <div className="mt-2">
           <Select
             value={accountId}
             onValueChange={setAccountId}
             placeholder="Choose account"
-            className="min-w-0 flex-1"
+            className="min-w-0 w-full"
             triggerClassName="h-8 justify-start rounded-lg border border-white/[0.08] bg-white/[0.035] px-2 text-xs text-white/62 shadow-none focus:ring-0"
           >
             <SelectContent>
@@ -2253,44 +2276,11 @@ function PendingRecurringOccurrenceRow({
               ))}
             </SelectContent>
           </Select>
-
-          <button
-            type="button"
-            disabled={isConfirming || accountId === NO_ACCOUNT_VALUE}
-            onClick={() =>
-              onConfirm(accountId === NO_ACCOUNT_VALUE ? null : accountId)
-            }
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-black disabled:opacity-35"
-          >
-            {isConfirming ? (
-              <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Check className="h-3.5 w-3.5" />
-            )}
-            Confirm
-          </button>
-        </div>
-      ) : (
-        <div className="mt-2 flex justify-end">
-          <button
-            type="button"
-            disabled={isConfirming}
-            onClick={() => onConfirm(occurrence.account_id)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-black disabled:opacity-35"
-          >
-            {isConfirming ? (
-              <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Check className="h-3.5 w-3.5" />
-            )}
-            Confirm
-          </button>
         </div>
       )}
     </div>
   );
 }
-
 const RECURRING_ICON_COMPONENTS = {
   home: Home, wifi: Wifi, phone: Smartphone, car: Car, fuel: Fuel,
   "shopping-cart": ShoppingCart, utensils: Utensils, zap: Zap,
@@ -3267,16 +3257,14 @@ export function MoneyAreaDashboard() {
   const [budgetSaving, setBudgetSaving] = useState(false);
   const [budgetError, setBudgetError] = useState<string | null>(null);
   const [accountsOpen, setAccountsOpen] = useState(false);
-  const [workspace, setWorkspace] = useState<"activity" | "budget" | "forecast">(
-    "activity"
-  );
+  const [upcomingPanel, setUpcomingPanel] = useState<"upcoming" | "budget">("upcoming");
   const [projectionHorizonDays, setProjectionHorizonDays] =
     useState<ProjectionHorizonDays>(30);
   const [dashboardRange, setDashboardRange] =
     useState<MoneyDashboardRange>("30D");
 
   useEffect(() => {
-    if (workspace !== "forecast" || !recurringFormOpen) return;
+    if (upcomingPanel !== "upcoming" || !recurringFormOpen) return;
 
     const frame = requestAnimationFrame(() => {
       recurringAddFormRef.current?.scrollIntoView({
@@ -3286,14 +3274,14 @@ export function MoneyAreaDashboard() {
     });
 
     return () => cancelAnimationFrame(frame);
-  }, [workspace, recurringFormOpen]);
+  }, [upcomingPanel, recurringFormOpen]);
 
   useEffect(() => {
-    if (workspace !== "forecast") {
+    if (upcomingPanel !== "upcoming") {
       setIconPickerRecurringId(null);
       setIconError(null);
     }
-  }, [workspace]);
+  }, [upcomingPanel]);
 
   useEffect(() => {
     let cancelled = false;
@@ -4851,312 +4839,160 @@ export function MoneyAreaDashboard() {
 
         <section
           className="overflow-hidden rounded-2xl border border-white/[0.075] bg-[#090909]"
-          aria-label="Upcoming scheduled money"
+          aria-label="Upcoming and budget"
         >
-        <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-3 py-2.5">
-          <div>
-            <p className="text-sm font-semibold text-white/38">Upcoming</p>
-          </div>
-          <button
-            type="button"
-            aria-label="Add scheduled money"
-            onClick={() => {
-              setWorkspace("forecast");
-              setRecurringFormOpen(true);
-            }}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-white/58 transition hover:bg-white/[0.06] hover:text-white/78"
+          <div
+            className="grid grid-cols-2 gap-1 border-b border-white/[0.06] p-1.5"
+            role="tablist"
+            aria-label="Upcoming panels"
           >
-            <Plus className="h-4 w-4" />
-          </button>
-        </div>
-        {recurringItemsLoading ? (
-          <div className="px-3 py-4 text-xs text-white/42">
-            Loading scheduled money...
-          </div>
-        ) : recurringItemsError ? (
-          <div className="px-3 py-4 text-xs text-red-100/76">
-            {recurringItemsError}
-          </div>
-        ) : upcomingRecurringItems.length ? (
-          <div>
-            {upcomingRecurringItems.slice(0, 3).map(({ item, nextDate }) => {
-              const days = getDayDifference(todayDate, nextDate);
-              const isOutflow = item.direction === "outflow";
-              const name = item.name.trim() || "Untitled recurring item";
-
-              return (
-                <div
-                  key={item.id}
-                  className="border-b border-white/[0.055] last:border-b-0"
-                >
-                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5">
-                    <button
-                      type="button"
-                      aria-label={`Change icon for ${name}`}
-                      onClick={() => {
-                        setEditingRecurringId(null);
-                        setRecurringFormOpen(false);
-                        setRecurringError(null);
-                        setIconError(null);
-                        setIconPickerRecurringId((current) =>
-                          current === item.id ? null : item.id
-                        );
-                      }}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95"
-                      style={{
-                        backgroundColor: isOutflow
-                          ? "#813D58"
-                          : "#4A8557",
-                      }}
-                    >
-                      <RecurringIcon
-                        item={item}
-                        className="h-[17px] w-[17px] stroke-[2.1] text-white"
-                      />
-                    </button>
-
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-white/82">
-                        {name}
-                      </p>
-                      <p className="mt-0.5 truncate text-[11px] text-white/38">
-                        {formatCompactDate(nextDate)}
-                        {item.account_id
-                          ? ` · ${accountNameById[item.account_id] ?? "Unknown account"}`
-                          : ""}
-                      </p>
-                    </div>
-
-                    <div className="text-right">
-                      <p
-                        className="text-sm font-semibold tabular-nums"
-                        style={{
-                          color: isOutflow
-                            ? MONEY_SEMANTIC_COLORS.negative
-                            : MONEY_SEMANTIC_COLORS.positive,
-                        }}
-                      >
-                        {formatVisualRecurringAmount(item)}
-                      </p>
-                      <p className="mt-0.5 text-[10px] tabular-nums text-white/34">
-                        {days === 0
-                          ? "today"
-                          : `in ${days} ${days === 1 ? "day" : "days"}`}
-                      </p>
-                    </div>
-                  </div>
-
-                  {iconPickerRecurringId === item.id ? (
-                    <RecurringIconPicker
-                      item={item}
-                      saving={iconSaving}
-                      error={iconError}
-                      onSelect={(key) => saveRecurringIcon(item.id, key)}
-                    />
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="flex items-start justify-between gap-3 px-3 py-3">
-            <div>
-              <p className="text-sm font-semibold text-white/74">
-                Nothing scheduled yet
-              </p>
-              <p className="mt-1 text-xs leading-5 text-white/38">
-                Add bills or expected income so Safe to Spend and Forecast have
-                context.
-              </p>
-            </div>
-
-          </div>
-        )}
-        </section>
-
-        <section
-          className="overflow-hidden rounded-2xl border border-white/[0.075] bg-[#090909]"
-          aria-label="Money workspace"
-        >
-        <div
-          className="grid grid-cols-3 gap-1 border-b border-white/[0.06] bg-white/[0.018] p-1.5"
-          role="tablist"
-          aria-label="Money workspace"
-        >
-          {(["activity", "budget", "forecast"] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={workspace === tab}
-              onClick={() => setWorkspace(tab)}
-              className={cn(
-                "h-8 rounded-lg text-[10px] font-semibold uppercase tracking-[0.12em] transition",
-                workspace === tab
-                  ? "bg-white/[0.10] text-white/88"
-                  : "text-white/38",
-              )}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-
-        {workspace === "activity" ? (
-          <div>
-            <div className="flex items-center justify-between px-3 py-2.5">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">
-                  Activity
-                </p>
-              </div>
-              <Button
+            {(["upcoming", "budget"] as const).map((tab) => (
+              <button
+                key={tab}
                 type="button"
-                disabled={!hasAccounts}
-                onClick={() => {
-                  setTransactionError(null);
-                  setTransactionFormOpen((open) => !open);
-                }}
-                className="h-8 rounded-lg border border-white/[0.09] bg-white/[0.05] px-2.5 text-[11px] text-white/76 hover:bg-white/[0.09]"
-              >
-                {transactionFormOpen ? (
-                  <X className="h-3.5 w-3.5" />
-                ) : (
-                  <Plus className="h-3.5 w-3.5" />
+                role="tab"
+                aria-selected={upcomingPanel === tab}
+                onClick={() => setUpcomingPanel(tab)}
+                className={cn(
+                  "h-8 rounded-lg text-xs font-semibold capitalize transition",
+                  upcomingPanel === tab
+                    ? "bg-white/[0.09] text-white/88"
+                    : "text-white/38"
                 )}
-                {transactionFormOpen ? "Close" : "Add Transaction"}
-              </Button>
-            </div>
-            <dl className="grid grid-cols-3 border-y border-white/[0.06]">
-              {[
-                ["Income", monthMetrics.income],
-                ["Spent", monthMetrics.spent],
-                ["Net", monthMetrics.net],
-              ].map(([label, value], index) => (
-                <div
-                  key={String(label)}
-                  className={cn(
-                    "min-w-0 px-2 py-2.5 text-center",
-                    index > 0 && "border-l border-white/[0.06]",
-                  )}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+
+          {upcomingPanel === "upcoming" ? (
+            <div>
+              <div className="flex items-center justify-between px-3 py-2.5">
+                <p className="text-xs font-semibold text-white/48">Upcoming</p>
+                <button
+                  type="button"
+                  aria-label="Add scheduled money"
+                  onClick={() => {
+                    setEditingRecurringId(null);
+                    setIconPickerRecurringId(null);
+                    setIconError(null);
+                    setRecurringError(null);
+                    setRecurringFormOpen((open) => !open);
+                  }}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-white/58 hover:bg-white/[0.06]"
                 >
-                  <dt className="text-[9px] font-semibold uppercase tracking-[0.14em] text-white/32">
-                    {label}
-                  </dt>
-                  <dd
-                    className="mt-1 truncate text-sm font-semibold tabular-nums"
-                    style={{
-                      color:
-                        label === "Income"
-                          ? MONEY_SEMANTIC_COLORS.positive
-                          : label === "Spent" || Number(value) < 0
-                            ? MONEY_SEMANTIC_COLORS.negative
-                            : "rgba(255,255,255,0.78)",
-                    }}
-                  >
-                    {formatMoneyFromMinor(Number(value))}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            {transactionFormOpen ? (
-              <div className="border-b border-white/[0.06] p-3">
-                <MoneyTransactionForm
+                  {recurringFormOpen ? (
+                    <X className="h-4 w-4" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+            {recurringFormOpen ? (
+              <div ref={recurringAddFormRef}>
+                <MoneyRecurringItemForm
+                  mode="add"
+                  initialState={getDefaultRecurringItemFormState()}
                   accounts={accounts}
                   categories={categories}
-                  isSaving={transactionSaving}
+                  isSaving={recurringSaving}
                   error={
-                    transactionError ??
+                    recurringError ??
                     (categoriesQuery.error
-                      ? "Categories could not load. You can still log without a category."
+                      ? "Categories could not load. You can still save without a category."
                       : null)
                   }
                   onCancel={() => {
-                    setTransactionFormOpen(false);
-                    setTransactionError(null);
+                    setRecurringFormOpen(false);
+                    setRecurringError(null);
                   }}
-                  onSubmit={addTransaction}
+                  onSubmit={(form) => saveRecurringItem("add", form)}
                 />
               </div>
             ) : null}
-            {recurringOccurrencesLoading ? (
-              <div className="border-b border-white/[0.06] px-3 py-3 text-xs text-white/42">
-                Loading pending money...
-              </div>
-            ) : recurringOccurrencesError ? (
-              <div className="border-b border-white/[0.06] px-3 py-3 text-xs text-red-100/76">
-                {recurringOccurrencesError}
-              </div>
-            ) : pendingRecurringOccurrences.length ? (
-              <div className="border-b border-white/[0.06]">
-                <div className="px-3 pb-1 pt-2.5">
-                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-white/34">
-                    Pending
-                  </p>
-                </div>
-
-                {pendingRecurringOccurrences.map((occurrence) => (
-                  <PendingRecurringOccurrenceRow
-                    key={occurrence.id}
-                    occurrence={occurrence}
-                    accounts={accounts}
-                    accountName={
-                      occurrence.account_id
-                        ? accountNameById[occurrence.account_id] ?? "Unknown account"
-                        : null
-                    }
-                    categoryName={
-                      occurrence.category_id
-                        ? categoryNameById[occurrence.category_id] ?? null
-                        : null
-                    }
-                    isConfirming={confirmingOccurrenceId === occurrence.id}
-                    onConfirm={(accountId) =>
-                      void confirmRecurringOccurrence(occurrence, accountId)
-                    }
-                  />
-                ))}
-
-                {pendingOccurrenceActionError ? (
-                  <p className="px-3 py-2 text-[11px] text-red-100/76">
-                    {pendingOccurrenceActionError}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-
-            {transactionsLoading ? (
+            {recurringItemsLoading ? (
               <div className="px-3 py-4 text-xs text-white/42">
-                Loading activity...
+                Loading scheduled money...
               </div>
-            ) : transactionsError ? (
+            ) : recurringItemsError ? (
               <div className="px-3 py-4 text-xs text-red-100/76">
-                {transactionsError}
+                {recurringItemsError}
               </div>
-            ) : recentTransactions.length ? (
-              recentTransactions.map((transaction) => (
-                <TransactionRow
-                  key={transaction.id}
-                  transaction={transaction}
-                  accountName={
-                    accountNameById[transaction.account_id] ?? "Unknown account"
-                  }
-                  categoryName={
-                    transaction.category_id
-                      ? (categoryNameById[transaction.category_id] ?? null)
-                      : null
-                  }
-                />
-              ))
+            ) : upcomingRecurringItems.length ? (
+              <div>
+                {upcomingRecurringItems.map(({ item, nextDate }) => {
+                  const isEditing = editingRecurringId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className="border-t border-white/[0.04] p-2"
+                    >
+                      <RecurringItemRow
+                        item={item}
+                        nextDate={nextDate}
+                        accountName={
+                          item.account_id
+                            ? (accountNameById[item.account_id] ??
+                              "Unknown account")
+                            : null
+                        }
+                        categoryName={
+                          item.category_id
+                            ? (categoryNameById[item.category_id] ?? null)
+                            : null
+                        }
+                        isEditing={isEditing}
+                        onEdit={() => {
+                          setIconPickerRecurringId(null);
+                          setIconError(null);
+                          setRecurringFormOpen(false);
+                          setRecurringError(null);
+                          setEditingRecurringId((current) =>
+                            current === item.id ? null : item.id,
+                          );
+                        }}
+                        onIconClick={() => {
+                          setEditingRecurringId(null);
+                          setRecurringFormOpen(false);
+                          setRecurringError(null);
+                          setIconError(null);
+                          setIconPickerRecurringId((current) => current === item.id ? null : item.id);
+                        }}
+                      />
+                      {iconPickerRecurringId === item.id ? (
+                        <RecurringIconPicker item={item} saving={iconSaving} error={iconError} onSelect={(key) => saveRecurringIcon(item.id, key)} />
+                      ) : null}
+                      {isEditing ? (
+                        <div className="pt-2">
+                          <MoneyRecurringItemForm
+                            mode="edit"
+                            initialState={getEditRecurringItemFormState(item)}
+                            accounts={accounts}
+                            categories={categories}
+                            isSaving={recurringSaving}
+                            error={recurringError}
+                            onCancel={() => {
+                              setEditingRecurringId(null);
+                              setRecurringError(null);
+                            }}
+                            onSubmit={(form) =>
+                              saveRecurringItem("edit", form, item.id)
+                            }
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
-              <div className="px-3 py-5 text-xs text-white/42">
-                No activity yet. Add income or spending after it happens.
+              <div className="px-3 py-4 text-xs text-white/42">
+                Nothing scheduled yet.
               </div>
             )}
-          </div>
-        ) : null}
 
-        {workspace === "budget" ? (
+            </div>
+          ) : (
           <div>
             <div className="px-3 py-2.5">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">
@@ -5289,9 +5125,16 @@ export function MoneyAreaDashboard() {
               + Add Category
             </button>
           </div>
-        ) : null}
+          )}
+        </section>
 
-        {workspace === "forecast" ? (
+        <section
+          className="overflow-hidden rounded-2xl border border-white/[0.075] bg-[#090909]"
+          aria-label="Forecast and activity"
+        >
+          <div className="px-3 pt-3">
+            <p className="text-xs font-semibold text-white/48">Forecast</p>
+          </div>
           <div>
             {projectionError ? (
               <div className="px-3 py-4 text-xs text-red-100/76">
@@ -5311,133 +5154,114 @@ export function MoneyAreaDashboard() {
                 ) : null}
               </>
             )}
+          </div>
+          <div className="border-t border-white/[0.075]">
+          <div>
+            <dl className="grid grid-cols-3 border-y border-white/[0.06]">
+              {[
+                ["Income", monthMetrics.income],
+                ["Spent", monthMetrics.spent],
+                ["Net", monthMetrics.net],
+              ].map(([label, value], index) => (
+                <div
+                  key={String(label)}
+                  className={cn(
+                    "min-w-0 px-2 py-2.5 text-center",
+                    index > 0 && "border-l border-white/[0.06]",
+                  )}
+                >
+                  <dt className="text-[9px] font-semibold uppercase tracking-[0.14em] text-white/32">
+                    {label}
+                  </dt>
+                  <dd
+                    className="mt-1 truncate text-sm font-semibold tabular-nums"
+                    style={{
+                      color:
+                        label === "Income"
+                          ? MONEY_SEMANTIC_COLORS.positive
+                          : label === "Spent" || Number(value) < 0
+                            ? MONEY_SEMANTIC_COLORS.negative
+                            : "rgba(255,255,255,0.78)",
+                    }}
+                  >
+                    {formatMoneyFromMinor(Number(value))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
             <div className="flex items-center justify-between px-3 py-2.5">
               <div>
-                <p className="text-sm font-semibold text-white/82">
-                  Scheduled money
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">
+                  Activity
                 </p>
               </div>
-              {!recurringFormOpen ? (
-                <button
-                  type="button"
-                  aria-label="Add forecast"
-                  onClick={() => {
-                    setIconPickerRecurringId(null);
-                    setIconError(null);
-                    setEditingRecurringId(null);
-                    setRecurringError(null);
-                    setRecurringFormOpen(true);
-                  }}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-white/58 transition hover:bg-white/[0.06] hover:text-white/78"
-                >
+              <button
+                type="button"
+                aria-label={transactionFormOpen ? "Close transaction form" : "Add transaction"}
+                disabled={!hasAccounts}
+                onClick={() => {
+                  setTransactionError(null);
+                  setTransactionFormOpen((open) => !open);
+                }}
+                className="flex h-7 w-7 items-center justify-center border-0 bg-transparent p-0 text-white/58 transition hover:text-white/90 active:scale-90 disabled:opacity-30"
+              >
+                {transactionFormOpen ? (
+                  <X className="h-4 w-4" />
+                ) : (
                   <Plus className="h-4 w-4" />
-                </button>
-              ) : null}
+                )}
+              </button>
             </div>
-            {recurringFormOpen ? (
-              <div ref={recurringAddFormRef}>
-                <MoneyRecurringItemForm
-                  mode="add"
-                  initialState={getDefaultRecurringItemFormState()}
+            {transactionFormOpen ? (
+              <div className="border-b border-white/[0.06] p-3">
+                <MoneyTransactionForm
                   accounts={accounts}
                   categories={categories}
-                  isSaving={recurringSaving}
+                  isSaving={transactionSaving}
                   error={
-                    recurringError ??
+                    transactionError ??
                     (categoriesQuery.error
-                      ? "Categories could not load. You can still save without a category."
+                      ? "Categories could not load. You can still log without a category."
                       : null)
                   }
                   onCancel={() => {
-                    setRecurringFormOpen(false);
-                    setRecurringError(null);
+                    setTransactionFormOpen(false);
+                    setTransactionError(null);
                   }}
-                  onSubmit={(form) => saveRecurringItem("add", form)}
+                  onSubmit={addTransaction}
                 />
               </div>
             ) : null}
-            {recurringItemsLoading ? (
+            {transactionsLoading ? (
               <div className="px-3 py-4 text-xs text-white/42">
-                Loading scheduled money...
+                Loading activity...
               </div>
-            ) : recurringItemsError ? (
+            ) : transactionsError ? (
               <div className="px-3 py-4 text-xs text-red-100/76">
-                {recurringItemsError}
+                {transactionsError}
               </div>
-            ) : upcomingRecurringItems.length ? (
-              <div>
-                {upcomingRecurringItems.map(({ item, nextDate }) => {
-                  const isEditing = editingRecurringId === item.id;
-                  return (
-                    <div
-                      key={item.id}
-                      className="border-t border-white/[0.04] p-2"
-                    >
-                      <RecurringItemRow
-                        item={item}
-                        nextDate={nextDate}
-                        accountName={
-                          item.account_id
-                            ? (accountNameById[item.account_id] ??
-                              "Unknown account")
-                            : null
-                        }
-                        categoryName={
-                          item.category_id
-                            ? (categoryNameById[item.category_id] ?? null)
-                            : null
-                        }
-                        isEditing={isEditing}
-                        onEdit={() => {
-                          setIconPickerRecurringId(null);
-                          setIconError(null);
-                          setRecurringFormOpen(false);
-                          setRecurringError(null);
-                          setEditingRecurringId((current) =>
-                            current === item.id ? null : item.id,
-                          );
-                        }}
-                        onIconClick={() => {
-                          setEditingRecurringId(null);
-                          setRecurringFormOpen(false);
-                          setRecurringError(null);
-                          setIconError(null);
-                          setIconPickerRecurringId((current) => current === item.id ? null : item.id);
-                        }}
-                      />
-                      {iconPickerRecurringId === item.id ? (
-                        <RecurringIconPicker item={item} saving={iconSaving} error={iconError} onSelect={(key) => saveRecurringIcon(item.id, key)} />
-                      ) : null}
-                      {isEditing ? (
-                        <div className="pt-2">
-                          <MoneyRecurringItemForm
-                            mode="edit"
-                            initialState={getEditRecurringItemFormState(item)}
-                            accounts={accounts}
-                            categories={categories}
-                            isSaving={recurringSaving}
-                            error={recurringError}
-                            onCancel={() => {
-                              setEditingRecurringId(null);
-                              setRecurringError(null);
-                            }}
-                            onSubmit={(form) =>
-                              saveRecurringItem("edit", form, item.id)
-                            }
-                          />
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
+            ) : recentTransactions.length ? (
+              recentTransactions.map((transaction) => (
+                <TransactionRow
+                  key={transaction.id}
+                  transaction={transaction}
+                  accountName={
+                    accountNameById[transaction.account_id] ?? "Unknown account"
+                  }
+                  categoryName={
+                    transaction.category_id
+                      ? (categoryNameById[transaction.category_id] ?? null)
+                      : null
+                  }
+                />
+              ))
             ) : (
-              <div className="px-3 py-4 text-xs text-white/42">
-                Nothing scheduled yet.
+              <div className="px-3 py-5 text-xs text-white/42">
+                No activity yet. Add income or spending after it happens.
               </div>
             )}
           </div>
-        ) : null}
+          </div>
         </section>
       </div>
     </div>

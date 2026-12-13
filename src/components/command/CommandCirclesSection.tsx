@@ -44,6 +44,7 @@ import { CLOSE_ACTIVE_COMMAND_CIRCLE_DETAIL_EVENT } from "@/components/command/e
 import FlameEmber from "@/components/FlameEmber";
 import { MemoCompletionDialog } from "@/components/schedule/MemoCompletionDialog";
 import { MonumentGoalsList } from "@/components/monuments/MonumentGoalsList";
+import { MonumentRelatedHabits } from "@/components/monuments/MonumentRelatedHabits";
 import { LazyFab } from "@/components/ui/LazyFab";
 import type { FabEditTarget } from "@/components/ui/Fab";
 import {
@@ -190,7 +191,6 @@ type CircleDetailTransition = {
   targetRect: MeasuredCircleRect;
   appViewportRect: CircleAppViewportRect;
   sourceBorderRadius: number;
-  targetBorderRadius: number;
   closeRect: MeasuredCircleRect | null;
 };
 
@@ -199,7 +199,6 @@ const CIRCLE_HABIT_GRID_CLASS =
 const CIRCLE_HABIT_SMALL_GRID_CLASS =
   "-mx-2 grid grid-cols-4 gap-1.5 px-2 sm:grid-cols-4 sm:gap-2 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7";
 const CIRCLE_CARD_BORDER_RADIUS = 16;
-const CIRCLE_DETAIL_BORDER_RADIUS = 24;
 const CIRCLE_DETAIL_SAFE_TOP_GAP = 8;
 const CIRCLE_HABIT_DOUBLE_TAP_MS = 350;
 const CIRCLE_HABIT_LONG_PRESS_MS = 300;
@@ -2913,87 +2912,72 @@ function CircleMembersPanel({
   onSelectMember: (memberId: string) => void;
 }) {
   return (
-    <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-[#060606] via-[#101011] to-[#19191b] p-5 shadow-[0_28px_90px_-48px_rgba(0,0,0,0.78)] sm:p-7">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(255,255,255,0.10),_transparent_58%)]" />
-      <div className="relative">
-        <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-white/60">
-              Members
-            </p>
-          </div>
-          {isLoading ? (
-            <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white/35">
-              Loading
-            </span>
-          ) : null}
-        </div>
-
-        {error ? (
-          <div className="mb-4 rounded-2xl border border-amber-300/15 bg-amber-400/10 p-3 text-xs leading-5 text-amber-100/80">
-            {error}
-          </div>
+    <section className="w-full text-white">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-white/65">
+          Members
+        </h2>
+        {isLoading ? (
+          <span className="text-[10px] font-medium uppercase tracking-wider text-white/35">
+            Loading
+          </span>
         ) : null}
+      </div>
 
-        {members.length === 0 && !isLoading ? (
-          <div className="rounded-2xl border border-dashed border-white/12 bg-white/[0.03] p-5">
-            <p className="text-sm font-semibold text-white">
-              No active members.
-            </p>
-            <p className="mt-2 text-sm leading-6 text-white/48">
-              Active Circle members will appear here.
-            </p>
-          </div>
-        ) : null}
+      {error ? (
+        <p className="mb-3 rounded-xl bg-white/[0.04] px-3 py-2 text-xs leading-5 text-white/55">
+          {error}
+        </p>
+      ) : null}
 
-        <div className="grid gap-3">
-          {members.map((member) => {
-            const isSelected =
-              selectedMemberId === member.id ||
-              selectedMemberId === member.userId;
+      {members.length === 0 && !isLoading ? (
+        <p className="py-4 text-sm text-white/40">
+          No active members. Active Circle members will appear here.
+        </p>
+      ) : null}
 
-            return (
-              <article
-                key={member.id}
+      <div className="divide-y divide-white/[0.07]">
+        {members.map((member) => {
+          const isSelected =
+            selectedMemberId === member.id ||
+            selectedMemberId === member.userId;
+
+          return (
+            <article key={member.id}>
+              <button
+                type="button"
+                onClick={() => onSelectMember(member.userId)}
                 className={cn(
-                  "rounded-2xl border bg-[#0A0C10]/88 p-3 shadow-[0_18px_44px_rgba(0,0,0,0.36)] transition",
-                  isSelected
-                    ? "border-white/28 ring-1 ring-white/18"
-                    : "border-white/[0.08]",
+                  "flex w-full items-center gap-3 rounded-xl px-2 py-3 text-left transition-colors hover:bg-white/[0.035] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/50",
+                  isSelected ? "bg-white/[0.045]" : "",
                 )}
+                aria-haspopup="dialog"
+                aria-controls={
+                  isSelected
+                    ? `circle-member-profile-${member.id}`
+                    : undefined
+                }
               >
-                <button
-                  type="button"
-                  onClick={() => onSelectMember(member.userId)}
-                  className="flex w-full items-center gap-3 rounded-xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/65"
-                  aria-haspopup="dialog"
-                  aria-controls={
-                    isSelected
-                      ? `circle-member-profile-${member.id}`
-                      : undefined
-                  }
-                >
-                  <MemberAvatar member={member} className="h-11 w-11" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="truncate text-sm font-semibold text-white">
-                        {member.displayName}
-                      </h4>
-                      <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold tracking-[0.12em] text-white/58">
-                        {member.role.toUpperCase()}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-white/45">
-                      {member.username ? <span>@{member.username}</span> : null}
-                      <span>{formatMemberStatus(member.status)}</span>
-                      <span>No Circle workload yet</span>
-                    </div>
+                <MemberAvatar member={member} className="h-10 w-10 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <h4 className="truncate text-sm font-medium text-white/90">
+                      {member.displayName}
+                    </h4>
+                    <span className="text-[9px] font-medium uppercase tracking-wider text-white/40">
+                      {member.role}
+                    </span>
                   </div>
-                </button>
-              </article>
-            );
-          })}
-        </div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-white/40">
+                    {member.username ? <span>@{member.username}</span> : null}
+                    <span>{formatMemberStatus(member.status)}</span>
+                    <span>No Circle workload yet</span>
+                  </div>
+                </div>
+              </button>
+            </article>
+          );
+        })}
       </div>
     </section>
   );
@@ -4523,7 +4507,6 @@ function CircleCommandDetail({
   const isOwner = role === "OWNER";
   const canMakeOffer = elevatedRoles.has(role);
   const canEditWorkProfile = role === "OWNER" || role === "MANAGER";
-  const circleIcon = getCircleIconDisplay(circle.icon_emoji);
   const detailTopPaddingClass = needsSafeAreaTopPadding
     ? "pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] sm:pt-4"
     : "pt-3 sm:pt-4";
@@ -4594,11 +4577,7 @@ function CircleCommandDetail({
         )}
       >
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 overflow-x-hidden pt-0 sm:gap-6">
-          <section className="relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#050505] via-[#0f0f10] to-[#1b1b1d] px-3 pb-3 pt-1.5 text-white shadow-[0_24px_70px_-42px_rgba(0,0,0,0.82)] sm:px-4 sm:pb-3.5 sm:pt-2 md:rounded-3xl">
-            <div className="pointer-events-none absolute inset-0 z-0">
-              <div className="absolute inset-x-16 -top-20 h-40 rounded-full bg-[radial-gradient(circle,_rgba(255,255,255,0.14),_transparent_70%)] blur-3xl" />
-              <div className="absolute bottom-0 right-0 h-40 w-40 translate-x-1/4 translate-y-1/3 rounded-full bg-[radial-gradient(circle,_rgba(255,255,255,0.045),_transparent_60%)] blur-3xl" />
-            </div>
+          <header className="px-3 pb-3 pt-1.5 text-white sm:px-4 sm:pb-3.5 sm:pt-2">
             {inlineEditOpen ? (
               <InlineCircleHeaderEditor
                 circle={circle}
@@ -4610,28 +4589,6 @@ function CircleCommandDetail({
               />
             ) : (
               <div className="relative z-10 flex flex-row items-center gap-3 sm:gap-4 sm:pl-10 sm:pr-10 lg:pl-9 lg:pr-9">
-                <span
-                  className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/18 bg-gradient-to-b from-[#040404] via-[#08080a] to-black text-lg font-semibold text-white shadow-[0_18px_34px_rgba(0,0,0,0.58)] sm:h-14 sm:w-14 sm:text-xl"
-                  aria-label={`Circle: ${circle.name}`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-0 rounded-2xl bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.55),_rgba(255,255,255,0.05))]"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-[2px] rounded-[18px] bg-gradient-to-b from-white/20 via-white/5 to-white/0 opacity-80"
-                  />
-                  <span
-                    className={cn(
-                      "relative z-10 drop-shadow-[0_6px_12px_rgba(0,0,0,0.5)]",
-                      circleIcon &&
-                        "max-w-10 truncate text-center text-base leading-none sm:max-w-11 sm:text-lg",
-                    )}
-                  >
-                    {circleIcon ?? getCircleInitials(circle.name)}
-                  </span>
-                </span>
                 <div className="flex min-w-0 flex-1 items-start gap-3">
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <div className="min-w-0">
@@ -4685,35 +4642,31 @@ function CircleCommandDetail({
                 </div>
               </div>
             )}
-          </section>
+          </header>
 
           <div className="grid w-full grid-cols-1 gap-5 lg:gap-6 xl:auto-rows-min xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-            <section className="relative min-h-[260px] overflow-visible rounded-3xl border border-white/10 bg-gradient-to-br from-[#060606] via-[#101011] to-[#19191b] px-3 py-4 shadow-[0_28px_90px_-48px_rgba(0,0,0,0.78)] sm:overflow-hidden sm:p-7">
-              <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(circle_at_top_right,_rgba(255,255,255,0.12),_transparent_55%)]" />
-              <div className="relative z-10 space-y-4">
-                <CircleViewToggle value={circleView} onChange={setCircleView} />
-                <div className="mt-3 overflow-visible">
-                  <MonumentGoalsList
-                    sourceType="circle"
-                    circleId={circle.id}
-                    monumentView={circleView}
-                    roadmapEmptyState={
-                      <Card className="rounded-2xl border border-white/5 bg-[#111520] p-4 text-center text-sm text-[#A7B0BD] shadow-[0_6px_24px_rgba(0,0,0,0.35)]">
-                        No true roadmap linked to this Circle yet.
-                      </Card>
-                    }
-                  />
-                </div>
-              </div>
+            <section className="relative min-h-[260px] min-w-0 space-y-4 px-3 py-4 sm:p-7">
+              <CircleViewToggle value={circleView} onChange={setCircleView} />
+              <MonumentGoalsList
+                sourceType="circle"
+                circleId={circle.id}
+                monumentView={circleView}
+                roadmapEmptyState={
+                  <p className="p-4 text-center text-sm text-[#A7B0BD]">
+                    No true roadmap linked to this Circle yet.
+                  </p>
+                }
+              />
             </section>
 
-            <CircleHabitsPanel
-              habits={detailHabits ?? []}
-              currentUserId={detailViewerUserId}
-              isLoading={isLoadingMembers && detailHabits === null}
-              error={membersError}
-              ownerSkills={ownerSkills}
-              onEditHabit={handleEditHabit}
+            <MonumentRelatedHabits
+              sourceType="circle"
+              circleId={circle.id}
+              sourceLabel={circle.name}
+              circleHabits={detailHabits ?? []}
+              circleOwnerSkills={ownerSkills}
+              circleHabitsLoading={detailHabits === null}
+              circleHabitsError={membersError}
             />
           </div>
 
@@ -4918,10 +4871,6 @@ export const CommandCirclesSection = forwardRef<
         targetRect,
         appViewportRect,
         sourceBorderRadius: getElementBorderRadius(sourceElement),
-        targetBorderRadius:
-          window.innerWidth >= 768
-            ? CIRCLE_DETAIL_BORDER_RADIUS
-            : CIRCLE_CARD_BORDER_RADIUS,
         closeRect: null,
       });
       setActiveCircleId(circleId);
@@ -5022,10 +4971,6 @@ export const CommandCirclesSection = forwardRef<
           ...currentTransition,
           targetRect: getCircleDetailPopupRect(appViewportRect),
           appViewportRect,
-          targetBorderRadius:
-            window.innerWidth >= 768
-              ? CIRCLE_DETAIL_BORDER_RADIUS
-              : CIRCLE_CARD_BORDER_RADIUS,
         };
       });
     };
@@ -5071,7 +5016,7 @@ export const CommandCirclesSection = forwardRef<
   const circleShellBorderRadius =
     circleTransition?.phase === "closing" && circleTransition.closeRect
       ? circleTransition.sourceBorderRadius
-      : (circleTransition?.targetBorderRadius ?? CIRCLE_DETAIL_BORDER_RADIUS);
+      : 0;
   const circleDetailContentVisible = circleTransition?.phase === "open";
   const isCircleSourceCardHidden =
     circleTransition !== null &&
@@ -5284,7 +5229,7 @@ export const CommandCirclesSection = forwardRef<
                 role="dialog"
                 aria-modal="true"
                 className={cn(
-                  "app-card relative z-10 mx-auto flex min-h-[var(--circle-detail-overlay-height,100dvh)] flex-col border border-white/10 bg-[#050507] shadow-[0_38px_120px_rgba(0,0,0,0.72)] ring-1 ring-white/[0.06]",
+                  "relative z-10 mx-auto flex min-h-[var(--circle-detail-overlay-height,100dvh)] flex-col bg-black",
                   circleTransition.phase === "open"
                     ? "overflow-visible"
                     : "overflow-hidden",
