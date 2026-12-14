@@ -163,17 +163,21 @@ export type DayType24hPreviewProps = {
   blocks: DayType24hPreviewBlock[];
   selectedId?: string | null;
   onSelect?: (id: string) => void;
+  emptyMessage?: string;
+  loading?: boolean;
 };
 
 export function DayType24hPreview({
   blocks,
   selectedId,
   onSelect,
+  emptyMessage = "Select time blocks to preview your day.",
+  loading = false,
 }: DayType24hPreviewProps) {
   const previewSegments = useMemo(() => buildPreviewSegments(blocks), [blocks]);
 
   return (
-    <div className="w-full overflow-x-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#050507] via-[#0b0b0f] to-[#050507] px-3 py-4 shadow-[0_18px_36px_rgba(0,0,0,0.34)]">
+    <div aria-busy={loading} className="w-full overflow-x-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#050507] via-[#0b0b0f] to-[#050507] px-3 py-4 shadow-[0_18px_36px_rgba(0,0,0,0.34)]">
       <div className="flex items-start gap-4">
         <div className="relative h-[38vh] sm:h-[52vh] w-12 min-w-[3rem] text-[10px] uppercase tracking-[0.14em] text-white/35">
           {HOURS.map((hour) => (
@@ -200,8 +204,11 @@ export function DayType24hPreview({
             />
           ))}
           {previewSegments.length === 0 ? (
-            <div className="absolute inset-0 flex items-center justify-center text-sm text-white/45">
-              Select time blocks to preview your day.
+            <div
+              role={loading ? "status" : undefined}
+              className="absolute inset-0 flex items-center justify-center px-2 text-center text-sm text-white/45"
+            >
+              {emptyMessage}
             </div>
           ) : null}
           {previewSegments.map((segment) => {

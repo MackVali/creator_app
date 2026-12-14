@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -42,6 +43,7 @@ import { Icon } from "@iconify/react";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useProfileContext } from "@/components/ProfileProvider";
+import { JumpToDateSheet } from "@/components/schedule/JumpToDateSheet";
 import {
   DayTimeline,
   TIMELINE_CARD_LEFT_FALLBACK,
@@ -231,14 +233,6 @@ import {
   PRIORITY_ORDER,
   type PriorityBucketId,
 } from "./priorities/utils";
-
-const JumpToDateSheet = dynamic(
-  () =>
-    import("@/components/schedule/JumpToDateSheet").then(
-      (module) => module.JumpToDateSheet
-    ),
-  { ssr: false, loading: () => null }
-);
 
 const ScheduleSearchSheet = dynamic(
   () =>
@@ -6130,8 +6124,10 @@ export default function ScheduleTabContent({
   const [isSwipingDayView, setIsSwipingDayView] = useState(false);
   const [skipNextDayAnimation, setSkipNextDayAnimation] = useState(false);
   const [isJumpToDateOpen, setIsJumpToDateOpen] = useState(false);
-  const [jumpToDateSnapshot, setJumpToDateSnapshot] =
-    useState<JumpToDateSnapshot | null>(null);
+  const [jumpToDateSnapshotCache, setJumpToDateSnapshotCache] = useState<{
+    key: string;
+    snapshot: JumpToDateSnapshot;
+  } | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isNutritionQuickAddOverlayOpen, setIsNutritionQuickAddOverlayOpen] =
     useState(
@@ -6831,7 +6827,12 @@ export default function ScheduleTabContent({
   const swipeDeltaRef = useRef(0);
   const swipeScrollProgressRef = useRef<number | null>(null);
   const jumpPullControls = useAnimationControls();
-  const [isInlineJumpToDateOpen, setIsInlineJumpToDateOpen] = useState(false);
+  const [inlineJumpPhase, setInlineJumpPhase] = useState<
+    "closed" | "open" | "closing"
+  >("closed");
+  const isInlineJumpToDateOpen = inlineJumpPhase !== "closed";
+  const inlineJumpAnimationId = useRef(0);
+  const inlineJumpPanelRef = useRef<HTMLDivElement | null>(null);
   const [isInlineJumpEditorMode, setIsInlineJumpEditorMode] = useState(false);
   const [inlineJumpRevealHeight, setInlineJumpRevealHeight] = useState(
     INLINE_JUMP_REVEAL_HEIGHT_PX
@@ -6844,7 +6845,7 @@ export default function ScheduleTabContent({
   const inlineJumpEffectiveRevealHeight = shouldUseInlineJumpEditorPanel
     ? inlineJumpMaxRevealHeight
     : inlineJumpRevealHeight;
-  const inlineJumpRevealHeightRef = useRef(inlineJumpEffectiveRevealHeight);
+  const hasStartedInlineJumpReveal = useRef(false);
   const jumpPullStartYRef = useRef<number | null>(null);
   const jumpPullDistanceRef = useRef(0);
   const isJumpPullingRef = useRef(false);
@@ -6853,9 +6854,7 @@ export default function ScheduleTabContent({
     Math.max(145, inlineJumpEffectiveRevealHeight * 0.32)
   );
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
+  useLayoutEffect(() => {
     const updateInlineJumpRevealHeight = () => {
       const viewportHeightRaw =
         window.visualViewport?.height ?? window.innerHeight ?? 0;
@@ -6888,32 +6887,39 @@ export default function ScheduleTabContent({
     };
   }, [topBarHeight]);
 
-  useEffect(() => {
-    if (!isInlineJumpToDateOpen) {
-      inlineJumpRevealHeightRef.current = inlineJumpEffectiveRevealHeight;
+  useLayoutEffect(() => {
+    if (inlineJumpPhase !== "open") {
+      hasStartedInlineJumpReveal.current = false;
       return;
     }
+
+    const isOpening = !hasStartedInlineJumpReveal.current;
+    hasStartedInlineJumpReveal.current = true;
     if (shouldUseInlineJumpEditorPanel) {
       jumpPullControls.stop();
       jumpPullControls.set({ y: 0 });
-      inlineJumpRevealHeightRef.current = inlineJumpEffectiveRevealHeight;
-      return;
-    }
-    if (
-      inlineJumpRevealHeightRef.current !== inlineJumpEffectiveRevealHeight
-    ) {
+    } else if (isOpening && !prefersReducedMotion) {
       void jumpPullControls.start({
         y: inlineJumpEffectiveRevealHeight,
         transition: inlineJumpOpenTransition,
       });
+    } else {
+      jumpPullControls.stop();
+      jumpPullControls.set({ y: inlineJumpEffectiveRevealHeight });
     }
-    inlineJumpRevealHeightRef.current = inlineJumpEffectiveRevealHeight;
   }, [
     inlineJumpEffectiveRevealHeight,
-    isInlineJumpToDateOpen,
+    inlineJumpPhase,
     shouldUseInlineJumpEditorPanel,
     jumpPullControls,
+    prefersReducedMotion,
   ]);
+
+  useLayoutEffect(() => {
+    if (!shouldUseInlineJumpEditorPanel && inlineJumpPanelRef.current) {
+      inlineJumpPanelRef.current.scrollTop = 0;
+    }
+  }, [isInlineJumpToDateOpen, shouldUseInlineJumpEditorPanel]);
 
   const resetInlineJumpPullState = useCallback(() => {
     isJumpPullingRef.current = false;
@@ -6929,74 +6935,43 @@ export default function ScheduleTabContent({
     );
   }, [isDashboardRail]);
 
-  const animateInlineJumpOpen = useCallback(
-    async ({ source = "button" }: { source?: "button" | "pull" } = {}) => {
-      jumpPullControls.stop();
-      resetInlineJumpPullState();
-      setIsJumpToDateOpen(false);
-      setIsInlineJumpToDateOpen(true);
+  const openInlineJump = useCallback(() => {
+    inlineJumpAnimationId.current += 1;
+    jumpPullControls.stop();
+    resetInlineJumpPullState();
+    setIsJumpToDateOpen(false);
+    // The layout effect starts the spring after the panel commits at its final height.
+    setInlineJumpPhase("open");
+  }, [jumpPullControls, resetInlineJumpPullState]);
 
-      if (isInlineJumpEditorMode) {
-        jumpPullControls.set({ y: 0 });
-        return;
-      }
+  const animateInlineJumpClosed = useCallback(async () => {
+    if (inlineJumpPhase === "closing") return;
+    const animationId = ++inlineJumpAnimationId.current;
+    jumpPullControls.stop();
+    resetInlineJumpPullState();
 
-      if (prefersReducedMotion) {
-        jumpPullControls.set({ y: inlineJumpEffectiveRevealHeight });
-        return;
-      }
-
-      if (source === "button" && typeof window !== "undefined") {
-        await new Promise<void>((resolve) => {
-          window.requestAnimationFrame(() => resolve());
-        });
-      }
-
-      await jumpPullControls.start({
-        y: inlineJumpEffectiveRevealHeight,
-        transition: inlineJumpOpenTransition,
-      });
-    },
-    [
-      inlineJumpEffectiveRevealHeight,
-      isInlineJumpEditorMode,
-      jumpPullControls,
-      prefersReducedMotion,
-      resetInlineJumpPullState,
-    ]
-  );
-
-  const animateInlineJumpClosed = useCallback(
-    async ({ unmount = true }: { unmount?: boolean } = {}) => {
-      jumpPullControls.stop();
-      resetInlineJumpPullState();
-
-      if (prefersReducedMotion) {
-        jumpPullControls.set({ y: 0 });
-        if (unmount) setIsInlineJumpToDateOpen(false);
-        return;
-      }
-
-      if (shouldUseInlineJumpEditorPanel) {
-        jumpPullControls.set({ y: 0 });
-        if (unmount) setIsInlineJumpToDateOpen(false);
-        return;
-      }
-
-      await jumpPullControls.start({
-        y: -6,
-        transition: inlineJumpCloseTransition,
-      });
+    if (prefersReducedMotion || shouldUseInlineJumpEditorPanel) {
       jumpPullControls.set({ y: 0 });
-      if (unmount) setIsInlineJumpToDateOpen(false);
-    },
-    [
-      jumpPullControls,
-      shouldUseInlineJumpEditorPanel,
-      prefersReducedMotion,
-      resetInlineJumpPullState,
-    ]
-  );
+      setInlineJumpPhase("closed");
+      return;
+    }
+
+    // A pull below the opening threshold only moves the timeline.
+    if (inlineJumpPhase === "open") setInlineJumpPhase("closing");
+    await jumpPullControls.start({
+      y: -6,
+      transition: inlineJumpCloseTransition,
+    });
+    if (animationId !== inlineJumpAnimationId.current) return;
+    jumpPullControls.set({ y: 0 });
+    setInlineJumpPhase("closed");
+  }, [
+    inlineJumpPhase,
+    jumpPullControls,
+    prefersReducedMotion,
+    resetInlineJumpPullState,
+    shouldUseInlineJumpEditorPanel,
+  ]);
 
   const canInitiateJumpPull = useCallback(() => {
     if (typeof window === "undefined") return false;
@@ -7956,23 +7931,36 @@ export default function ScheduleTabContent({
     };
   }, [userId, renderDayStart, renderDayEnd, resolvedScheduleTimeZone]);
 
+  const jumpSnapshotTimeZone = effectiveTimeZone || "UTC";
+  const jumpSnapshotKey =
+    (isJumpToDateOpen || isInlineJumpToDateOpen) &&
+    userId &&
+    !Number.isNaN(currentDate.getTime())
+      ? JSON.stringify([
+          userId,
+          jumpSnapshotTimeZone,
+          formatScheduleDateKey(currentDate, jumpSnapshotTimeZone),
+          formatScheduleDateKey(
+            getSchedulerDayAnchorForNow(new Date(), jumpSnapshotTimeZone),
+            jumpSnapshotTimeZone
+          ),
+        ])
+      : null;
+  const jumpToDateSnapshot =
+    jumpToDateSnapshotCache?.key === jumpSnapshotKey
+      ? jumpToDateSnapshotCache.snapshot
+      : undefined;
+
   useEffect(() => {
     if (!userId) {
-      setJumpToDateSnapshot(null);
+      setJumpToDateSnapshotCache(null);
       return;
     }
-    if (!isJumpToDateOpen && !isInlineJumpToDateOpen) {
-      setJumpToDateSnapshot(null);
-      return;
-    }
-    let isCancelled = false;
-    const tz = effectiveTimeZone || "UTC";
-    const baseDate = currentDate;
-    if (!baseDate || Number.isNaN(baseDate.getTime())) {
-      setJumpToDateSnapshot(null);
-      return;
-    }
+    if (!jumpSnapshotKey) return;
 
+    let isCancelled = false;
+    const tz = jumpSnapshotTimeZone;
+    const baseDate = currentDate;
     const baseDayStart = startOfDayInTimeZone(baseDate, tz);
     const todayStart = getSchedulerDayAnchorForNow(new Date(), tz);
     const weekStart = addDaysInTimeZone(
@@ -8007,9 +7995,7 @@ export default function ScheduleTabContent({
     const fallbackTotals = () => ({ ...EMPTY_ENERGY_TOTALS });
 
     const loadSnapshot = async () => {
-      let dayTotals = fallbackTotals();
-      let weekTotals = fallbackTotals();
-      let monthTotals = fallbackTotals();
+      let energyHours: JumpToDateSnapshot["energyHours"] | undefined;
 
       try {
         const [today, week, month] = await Promise.all([
@@ -8017,9 +8003,11 @@ export default function ScheduleTabContent({
           computeEnergyHoursForDateRange(weekDays, userId),
           computeEnergyHoursForDateRange(monthDays, userId),
         ]);
-        dayTotals = today ?? fallbackTotals();
-        weekTotals = week ?? fallbackTotals();
-        monthTotals = month ?? fallbackTotals();
+        energyHours = {
+          day: today ?? fallbackTotals(),
+          week: week ?? fallbackTotals(),
+          month: month ?? fallbackTotals(),
+        };
       } catch (error) {
         console.warn(
           "[JumpToDateSnapshot] Failed to compute energy hours",
@@ -8027,20 +8015,8 @@ export default function ScheduleTabContent({
         );
       }
 
-      let weekGoals: number | undefined;
-      let monthGoals: number | undefined;
-      let weekLikelyGoals: Array<{
-        id: string;
-        title: string;
-        emoji?: string;
-        completionUtc?: string | null;
-      }> = [];
-      let monthLikelyGoals: Array<{
-        id: string;
-        title: string;
-        emoji?: string;
-        completionUtc?: string | null;
-      }> = [];
+      if (isCancelled) return;
+      let projected: JumpToDateSnapshot["projected"] | undefined;
       try {
         const {
           weekGoalIds,
@@ -8054,8 +8030,6 @@ export default function ScheduleTabContent({
           monthEnd,
           userId
         );
-        weekGoals = weekGoalIds.size;
-        monthGoals = monthGoalIds.size;
         const resolveGoal = (entry: {
           id: string;
           completionUtc?: string | null;
@@ -8069,8 +8043,12 @@ export default function ScheduleTabContent({
             completionUtc: completionUtc ?? null,
           };
         };
-        weekLikelyGoals = weekComputed.map(resolveGoal);
-        monthLikelyGoals = monthComputed.map(resolveGoal);
+        projected = {
+          weekGoalsCompleted: weekGoalIds.size,
+          monthGoalsCompleted: monthGoalIds.size,
+          weekLikelyGoals: weekComputed.map(resolveGoal),
+          monthLikelyGoals: monthComputed.map(resolveGoal),
+        };
       } catch (error) {
         console.warn(
           "[JumpToDateSnapshot] Failed to compute projected goals",
@@ -8079,18 +8057,19 @@ export default function ScheduleTabContent({
       }
 
       if (isCancelled) return;
-      setJumpToDateSnapshot({
-        energyHours: {
-          day: { ...dayTotals },
-          week: { ...weekTotals },
-          month: { ...monthTotals },
-        },
-        projected: {
-          weekGoalsCompleted: weekGoals,
-          monthGoalsCompleted: monthGoals,
-          weekLikelyGoals,
-          monthLikelyGoals,
-        },
+      setJumpToDateSnapshotCache((cached) => {
+        const previous = cached?.key === jumpSnapshotKey ? cached.snapshot : null;
+        return {
+          key: jumpSnapshotKey,
+          snapshot: {
+            energyHours: energyHours ?? previous?.energyHours ?? {
+              day: fallbackTotals(),
+              week: fallbackTotals(),
+              month: fallbackTotals(),
+            },
+            projected: projected ?? previous?.projected ?? {},
+          },
+        };
       });
     };
 
@@ -8102,10 +8081,9 @@ export default function ScheduleTabContent({
   }, [
     userId,
     currentDate,
-    effectiveTimeZone,
+    jumpSnapshotKey,
+    jumpSnapshotTimeZone,
     goalMetaById,
-    isJumpToDateOpen,
-    isInlineJumpToDateOpen,
   ]);
 
   const habitMap = useMemo(() => {
@@ -10712,7 +10690,6 @@ export default function ScheduleTabContent({
   const desktopMultiDayShellRef = useRef<HTMLDivElement | null>(null);
   const desktopMultiDayHeaderRef = useRef<HTMLDivElement | null>(null);
   const swipeContainerRef = useRef<HTMLDivElement | null>(null);
-  const inlineJumpPanelRef = useRef<HTMLDivElement | null>(null);
   const hasPositionedDashboardRailForEntryRef = useRef(false);
   const [isDesktopScheduleViewport, setIsDesktopScheduleViewport] =
     useState(false);
@@ -11152,7 +11129,7 @@ export default function ScheduleTabContent({
     if (isJumpPullingRef.current) {
       const distance = jumpPullDistanceRef.current;
       if (distance >= inlineJumpPullThreshold) {
-        void animateInlineJumpOpen({ source: "pull" });
+        openInlineJump();
       } else {
         void animateInlineJumpClosed();
       }
@@ -11226,13 +11203,15 @@ export default function ScheduleTabContent({
 
   const openInlineJumpToDateFromButton = useCallback(() => {
     if (isDesktopScheduleLayout()) {
+      inlineJumpAnimationId.current += 1;
+      jumpPullControls.stop();
       setIsJumpToDateOpen(false);
-      setIsInlineJumpToDateOpen(false);
+      setInlineJumpPhase("closed");
       jumpPullControls.set({ y: 0 });
       return;
     }
 
-    if (isInlineJumpToDateOpen) {
+    if (inlineJumpPhase === "open") {
       void closeInlineJumpToDate();
       return;
     }
@@ -11248,18 +11227,20 @@ export default function ScheduleTabContent({
     }
 
     void hapticSnap();
-    void animateInlineJumpOpen({ source: "button" });
+    openInlineJump();
   }, [
-    animateInlineJumpOpen,
+    openInlineJump,
     closeInlineJumpToDate,
     isDesktopScheduleLayout,
-    isInlineJumpToDateOpen,
+    inlineJumpPhase,
     jumpPullControls,
   ]);
 
   const handleInlineJumpToDateSelect = useCallback(
     (date: Date) => {
-      setIsInlineJumpToDateOpen(false);
+      inlineJumpAnimationId.current += 1;
+      jumpPullControls.stop();
+      setInlineJumpPhase("closed");
       jumpPullControls.set({ y: 0 });
       setSkipNextDayAnimation(true);
       updateCurrentDate(date, { animate: false });
@@ -19463,12 +19444,8 @@ export default function ScheduleTabContent({
                       ? 0
                       : -inlineJumpEffectiveRevealHeight
                     : 0,
-                  overflowY: shouldUseInlineJumpEditorPanel
-                    ? "auto"
-                    : "hidden",
-                  overflowAnchor: shouldUseInlineJumpEditorPanel
-                    ? "none"
-                    : undefined,
+                  overflowY: isInlineJumpToDateOpen ? "auto" : "hidden",
+                  overflowAnchor: "none",
                   overscrollBehavior: "contain",
                   touchAction: "pan-y",
                   WebkitOverflowScrolling: "touch",
@@ -19477,8 +19454,9 @@ export default function ScheduleTabContent({
                   pointerEvents: isInlineJumpToDateOpen ? "auto" : "none",
                 }}
               >
-                {isInlineJumpToDateOpen ? (
+                {!isSwipePreview || isInlineJumpToDateOpen ? (
                   <JumpToDateSheet
+                    key={userId}
                     variant="inline"
                     open={isInlineJumpToDateOpen}
                     onOpenChange={(open) => {
@@ -19487,7 +19465,7 @@ export default function ScheduleTabContent({
                     currentDate={currentDate}
                     timeZone={effectiveTimeZone}
                     onSelectDate={handleInlineJumpToDateSelect}
-                    snapshot={jumpToDateSnapshot ?? undefined}
+                    snapshot={jumpToDateSnapshot}
                     onInlineEditorModeChange={setIsInlineJumpEditorMode}
                   />
                 ) : null}
@@ -19635,7 +19613,7 @@ export default function ScheduleTabContent({
               currentDate={currentDate}
               timeZone={effectiveTimeZone}
               onSelectDate={handleJumpToDateSelect}
-              snapshot={jumpToDateSnapshot ?? undefined}
+              snapshot={jumpToDateSnapshot}
               className="h-dvh min-h-dvh rounded-none border-b-0 bg-[#090a0b] bg-none shadow-none backdrop-blur-none"
             />
           </aside>
@@ -19662,7 +19640,7 @@ export default function ScheduleTabContent({
             currentDate={currentDate}
             timeZone={effectiveTimeZone}
             onSelectDate={handleJumpToDateSelect}
-            snapshot={jumpToDateSnapshot ?? undefined}
+            snapshot={jumpToDateSnapshot}
           />
         </div>
       ) : null}

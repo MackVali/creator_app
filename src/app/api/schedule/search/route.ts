@@ -635,7 +635,8 @@ export async function GET(request: NextRequest) {
   }
 
   const scheduleMap = new Map<string, ScheduleInstanceRow>();
-  if (allSourceIds.length > 0) {
+  for (let offset = 0; offset < allSourceIds.length; offset += 100) {
+    const sourceIds = allSourceIds.slice(offset, offset + 100);
     const scheduleNowDate = now;
     const scheduleNow = scheduleNowDate.toISOString();
     const scheduleLookback = new Date(
@@ -646,7 +647,7 @@ export async function GET(request: NextRequest) {
       .select("id,source_id,source_type,start_utc,duration_min")
       .eq("user_id", user.id)
       .in("source_type", ["PROJECT", "TASK", "HABIT"])
-      .in("source_id", allSourceIds)
+      .in("source_id", sourceIds)
       .eq("status", "scheduled")
       .gte("start_utc", scheduleLookback)
       .order("start_utc", { ascending: true });

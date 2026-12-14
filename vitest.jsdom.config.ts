@@ -40,6 +40,7 @@ export default defineConfig({
         },
       },
       { find: "@/lib", replacement: path.resolve(__dirname, "lib") },
+      { find: "@/config", replacement: path.resolve(__dirname, "src/config") },
       { find: "@/types", replacement: path.resolve(__dirname, "src/types") },
       { find: "@", replacement: path.resolve(__dirname, ".") },
     ],

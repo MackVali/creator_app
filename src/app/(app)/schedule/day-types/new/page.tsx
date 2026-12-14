@@ -1515,6 +1515,7 @@ export default function NewDayTypePage() {
 
   const startCreateDayType = useCallback((dayKey = focusedDayKey) => {
     setIsCreatingDayType(true);
+    setTimeBlockListMode("all-blocks");
     setSelectedDayTypeId(makeId());
     setSelectedIds(new Set());
     setDayTypeName("");
@@ -3564,33 +3565,38 @@ export default function NewDayTypePage() {
     <ProtectedRoute>
       <main className="min-h-screen bg-[#050507] text-white">
         <div className="safe-page-y mx-auto max-w-4xl space-y-6 px-3 sm:px-4">
-          <div className="flex items-center justify-between">
-            <Link
-              href="/schedule"
-              className="inline-flex items-center gap-1.5 rounded-full border border-black/65 bg-black/35 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-white/72 shadow-[0_6px_14px_rgba(0,0,0,0.28)] transition hover:border-white/16 hover:bg-black/25 hover:text-white/88"
-            >
-              ← Back to schedule
-            </Link>
-          </div>
-          <div className="flex flex-col gap-2">
-            <h1 className="text-2xl font-semibold uppercase tracking-[0.2em] sm:text-3xl sm:tracking-[0.22em]">
-              TIME BLOCKS
-            </h1>
-            <p className="text-xs text-white/55 sm:text-sm">
-              CREATOR only schedules inside the blocks you create.
-            </p>
-          </div>
+          <div className="flex flex-col gap-0">
+          {!isCreatingDayType && !(showCreateForm && !isEditingBlock) ? (
+            <>
+              <div className="flex items-center justify-between">
+                <Link
+                  href="/schedule"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-black/65 bg-black/35 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.10em] text-white/72 shadow-[0_6px_14px_rgba(0,0,0,0.28)] transition hover:border-white/16 hover:bg-black/25 hover:text-white/88"
+                >
+                  ← Back to schedule
+                </Link>
+              </div>
+            </>
+          ) : null}
 
-          <section className="space-y-3">
+          <section className="space-y-1">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/70">
-                  Day previews
+                  Days
                 </h2>
               </div>
-              <span className="shrink-0 text-[11px] uppercase tracking-[0.14em] text-white/40">
-                Swipe
-              </span>
+              {!isEditingBlock ? (
+                <button
+                  type="button"
+                  onClick={() => startCreateDayType()}
+                  data-tour="day-type-create"
+                  aria-label="Add day type"
+                  className="flex h-6 w-8 shrink-0 items-center justify-center border-0 bg-transparent p-0 text-white/60 transition-colors hover:text-white focus-visible:outline-white/40"
+                >
+                  <Plus className="h-5 w-5" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             <div
               ref={dayPreviewScrollerRef}
@@ -3724,40 +3730,10 @@ export default function NewDayTypePage() {
               ))}
             </div>
           </section>
+          </div>
 
           <section className="space-y-2">
-            {!isEditingBlock ? (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={startCreateWindowBlock}
-                  data-tour="day-type-add-block"
-                  className={cn(
-                    "inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:border-white/30 focus-visible:bg-white/10 focus-visible:outline-none sm:px-3",
-                    showCreateForm && !isCreatingDayType
-                      ? "border-white/20 bg-white/10 text-white/90"
-                      : "border-white/15 bg-white/5 text-white/80"
-                  )}
-                >
-                  <Plus className="h-3.5 w-3.5 text-white/60" aria-hidden="true" />
-                  <span>add TIME BLOCK</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={startCreateDayType}
-                  data-tour="day-type-create"
-                  className={cn(
-                    "inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:border-white/30 focus-visible:bg-white/10 focus-visible:outline-none sm:px-3",
-                    isCreatingDayType
-                      ? "border-white/20 bg-white/10 text-white/90"
-                      : "border-white/15 bg-black/25 text-white/80"
-                  )}
-                >
-                  <Plus className="h-3.5 w-3.5 text-white/60" aria-hidden="true" />
-                  <span>add DAY TYPE</span>
-                </button>
-              </div>
-            ) : null}
+            
 
             {showCreateForm && !isCreatingDayType ? (
               <div
@@ -3964,9 +3940,6 @@ export default function NewDayTypePage() {
                       className="min-h-9 rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 text-sm text-white placeholder:text-white/35 transition group-hover:border-white/20 group-focus-within:border-white/25 focus:outline-none"
                     />
                   </label>
-                  <p className="mt-2 text-[11px] leading-snug text-white/48">
-                    Choose the weekdays that should use this Day Type.
-                  </p>
                 </div>
                 <div className="mt-3 flex flex-col gap-2" data-tour="day-type-days">
                   <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/50">
@@ -4222,7 +4195,7 @@ export default function NewDayTypePage() {
 	                  </div>
                   <button
                     type="button"
-                    onClick={startCreateDayType}
+                    onClick={() => startCreateDayType()}
                     data-tour="day-type-create"
                     className="rounded-full border border-white/20 bg-gradient-to-b from-white/16 to-white/7 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_18px_rgba(0,0,0,0.35)] transition hover:border-white/35 hover:from-white/22 hover:to-white/11"
                   >
@@ -4319,11 +4292,24 @@ export default function NewDayTypePage() {
           ) : null}
 
 		          <section className="space-y-3 sm:space-y-4">
-	            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-	              <div>
-	                <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/70">
+	            <div className="flex flex-col gap-2">
+                 <div>
+                   <div className="flex items-center justify-between gap-3">
+                     <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/70">
 	                  Time blocks
 	                </h2>
+                     {!isEditingBlock ? (
+                       <button
+                         type="button"
+                         onClick={startCreateWindowBlock}
+                         data-tour="day-type-add-block"
+                         aria-label="Add time block"
+                         className="flex h-8 w-8 shrink-0 items-center justify-center border-0 bg-transparent p-0 text-white/60 transition-colors hover:text-white focus-visible:outline-white/40"
+                       >
+                         <Plus className="h-5 w-5" aria-hidden="true" />
+                       </button>
+                     ) : null}
+                   </div>
 	                <p className="mt-1 text-[11px] text-white/45">
 	                  {timeBlockListMode === "selected-day-type"
 	                    ? selectedDayType
@@ -4332,7 +4318,8 @@ export default function NewDayTypePage() {
 	                    : "All saved blocks"}
 	                </p>
 	              </div>
-	              <div className="grid grid-cols-2 gap-1 rounded-full border border-black/55 bg-black/35 p-1">
+	              {!isCreatingDayType && selectedDayTypeId ? (
+<div className="grid grid-cols-2 gap-1 rounded-full border border-black/55 bg-black/35 p-1">
 	                {[
 	                  { value: "selected-day-type", label: "Selected Day Type" },
 	                  { value: "all-blocks", label: "All Blocks" },
@@ -4361,6 +4348,7 @@ export default function NewDayTypePage() {
 	                  );
 	                })}
 	              </div>
+) : null}
 	            </div>
 
             {error ? (

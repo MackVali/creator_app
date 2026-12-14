@@ -3,6 +3,7 @@
 import {
   Fragment,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   useCallback,
@@ -86,7 +87,6 @@ interface JumpToDateSheetProps {
   >;
   snapshot?: JumpToDateSnapshot;
   className?: string;
-  onInlineContentHeightChange?: (height: number) => void;
   onInlineEditorModeChange?: (isEditorMode: boolean) => void;
 }
 
@@ -222,6 +222,86 @@ const normalizeTimeLabel = (value?: string | null) => {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 };
 
+const formatHours = (value?: number) =>
+  Number.isFinite(value ?? NaN) ? `${(value as number).toFixed(1)}h` : "—";
+function EnergyFlame({ level }: { level: (typeof ENERGY_LEVELS)[number] }) {
+  return (
+    <span className="inline-flex align-middle" aria-hidden="true">
+      <FlameEmber
+        level={level.toUpperCase() as FlameLevel}
+        size="sm"
+        className="scale-90"
+      />
+    </span>
+  );
+}
+
+function EnergyHoursCell({
+  value,
+  level,
+  className,
+}: {
+  value?: number;
+  level: (typeof ENERGY_LEVELS)[number];
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "grid h-5 sm:h-6 grid-cols-[minmax(42px,1fr)_auto_auto] items-center justify-items-end gap-1 text-[10px] sm:text-[13px] leading-none whitespace-nowrap tabular-nums",
+        className
+      )}
+    >
+      <span className="justify-self-end">{formatHours(value)}</span>
+      <span className="text-white/40 justify-self-end">/</span>
+      <span className="text-white/70 justify-self-end">
+        <EnergyFlame level={level} />
+      </span>
+    </div>
+  );
+}
+
+const formatCompleteBy = (iso: string | null | undefined, timeZone: string) => {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const dateLabel = new Intl.DateTimeFormat(undefined, {
+    timeZone,
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+  const timeLabel = new Intl.DateTimeFormat(undefined, {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+  return { dateLabel, timeLabel };
+};
+
+function GoalTickerCard({ goal, timeZone }: { goal: LikelyGoal; timeZone: string }) {
+  const completeBy = formatCompleteBy(goal.completionUtc, timeZone);
+  return (
+    <div className="min-w-[220px] max-w-[260px] shrink-0 rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1.5 text-white/90 shadow-[0_12px_30px_rgba(5,7,12,0.32)] sm:min-w-[240px] sm:max-w-[280px]">
+      <div className="flex items-center gap-1.5">
+        <span className="text-[12px] sm:text-base">{goal.emoji ?? "🎯"}</span>
+        <span className="truncate text-[11px] sm:text-sm font-medium leading-tight">
+          {goal.title}
+        </span>
+      </div>
+      {completeBy ? (
+        <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-white/60 leading-tight sm:text-[10px] sm:tracking-[0.12em]">
+          <span className="whitespace-nowrap">
+            COMPLETE BY {completeBy.dateLabel}
+          </span>
+          <span className="min-w-0 truncate text-[9px] font-normal uppercase leading-none text-white/45">
+            {completeBy.timeLabel}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function JumpToDateSheet({
   variant = "sheet",
   presentation = "default",
@@ -233,15 +313,9 @@ export function JumpToDateSheet({
   dayMetaByDateKey,
   snapshot,
   className,
-  onInlineContentHeightChange,
   onInlineEditorModeChange,
 }: JumpToDateSheetProps) {
   const router = useRouter();
-  const inlineHeaderRef = useRef<HTMLDivElement | null>(null);
-  const inlineScrollAreaRef = useRef<HTMLDivElement | null>(null);
-  const inlineContentMeasureRef = useRef<HTMLDivElement | null>(null);
-  const timeBlocksPreviewMeasureRef = useRef<HTMLDivElement | null>(null);
-  const lastReportedInlineContentHeightRef = useRef(0);
   const [isPaintMode, setIsPaintMode] = useState(false);
   const [openPaintPicker, setOpenPaintPicker] = useState<PaintPicker | null>(
     null
@@ -261,9 +335,8 @@ export function JumpToDateSheet({
       return true;
     }
   });
-  const [timeBlocksPreviewHeight, setTimeBlocksPreviewHeight] = useState(0);
   const [dayTypes, setDayTypes] = useState<Array<PaintDayType>>([]);
-  const [isLoadingDayTypes, setIsLoadingDayTypes] = useState(false);
+  const [isLoadingDayTypes, setIsLoadingDayTypes] = useState(true);
   const [dayTypeError, setDayTypeError] = useState<string | null>(null);
   const [timeBlocks, setTimeBlocks] = useState<
     Array<{
@@ -287,8 +360,8 @@ export function JumpToDateSheet({
   >(() => new Map());
   const [skills, setSkills] = useState<Skill[]>([]);
   const [monuments, setMonuments] = useState<Monument[]>([]);
-  const [skillsLoading, setSkillsLoading] = useState(false);
-  const [monumentsLoading, setMonumentsLoading] = useState(false);
+  const [skillsLoading, setSkillsLoading] = useState(true);
+  const [monumentsLoading, setMonumentsLoading] = useState(true);
   const [blockAllowAllHabitTypes, setBlockAllowAllHabitTypes] = useState<
     Map<string, boolean>
   >(() => new Map());
@@ -314,7 +387,7 @@ export function JumpToDateSheet({
     Map<string, Set<string>>
   >(() => new Map());
   const [overrideDates, setOverrideDates] = useState<Set<string>>(new Set());
-  const [isLoadingTimeBlocks, setIsLoadingTimeBlocks] = useState(false);
+  const [isLoadingTimeBlocks, setIsLoadingTimeBlocks] = useState(true);
   const [timeBlockError, setTimeBlockError] = useState<string | null>(null);
   const [pendingBlockFocus, setPendingBlockFocus] =
     useState<DayTypeBlockEditEventDetail | null>(null);
@@ -351,7 +424,7 @@ export function JumpToDateSheet({
   }, [showTimeBlocks, SHOW_TIME_BLOCKS_KEY]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (!open) return;
     const handleDayTypeBlockEdit = (event: Event) => {
       const detail = (event as CustomEvent<DayTypeBlockEditEventDetail>).detail;
       if (!detail?.blockId) return;
@@ -373,10 +446,16 @@ export function JumpToDateSheet({
         handleDayTypeBlockEdit
       );
     };
-  }, []);
+  }, [open]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
+      setIsPaintMode(false);
+      setPaintSelectionKey(null);
+      setOpenPaintPicker(null);
+      setIsDayTypesMenuOpen(false);
+      setIsOverlayModalOpen(false);
+      setSaveError(null);
       setPendingBlockFocus(null);
       setHighlightedBlockId(null);
       setIsConstraintsMenuOpen(false);
@@ -469,7 +548,6 @@ export function JumpToDateSheet({
     week: "Week",
     month: "Month",
   };
-  const isFirstEnergyRender = useRef(true);
   const [prevEnergyView, setPrevEnergyView] = useState<EnergyView | null>(null);
   const [isPrevFading, setIsPrevFading] = useState(false);
   const [isEnteringEnergy, setIsEnteringEnergy] = useState(false);
@@ -481,6 +559,7 @@ export function JumpToDateSheet({
     void hapticSoftTick();
     setPrevEnergyView(energyView);
     setIsPrevFading(false);
+    setIsEnteringEnergy(true);
     setEnergyView(next);
   };
   useEffect(() => {
@@ -497,91 +576,19 @@ export function JumpToDateSheet({
   }, [prevEnergyView]);
 
   useEffect(() => {
-    if (isFirstEnergyRender.current) {
-      isFirstEnergyRender.current = false;
-      return;
-    }
-    setIsEnteringEnergy(true);
+    if (!isEnteringEnergy) return;
     const raf = window.requestAnimationFrame(() => setIsEnteringEnergy(false));
     return () => window.cancelAnimationFrame(raf);
-  }, [energyView]);
+  }, [isEnteringEnergy]);
   const scrollAreaPadding: CSSProperties = {
     paddingBottom: "calc(0.8rem + env(safe-area-inset-bottom, 0px))",
   };
 
-  useEffect(() => {
-    if (variant !== "inline" || !onInlineContentHeightChange) return;
-    if (typeof window === "undefined") return;
-
-    let frame: number | null = null;
-    const measure = () => {
-      if (frame !== null) {
-        window.cancelAnimationFrame(frame);
-      }
-      frame = window.requestAnimationFrame(() => {
-        frame = null;
-        const headerHeight =
-          inlineHeaderRef.current?.getBoundingClientRect().height ?? 0;
-        const inlineScrollArea = inlineScrollAreaRef.current;
-        const scrollAreaStyle = inlineScrollArea
-          ? window.getComputedStyle(inlineScrollArea)
-          : null;
-        const scrollAreaVerticalPadding = scrollAreaStyle
-          ? (Number.parseFloat(scrollAreaStyle.paddingTop) || 0) +
-            (Number.parseFloat(scrollAreaStyle.paddingBottom) || 0)
-          : 0;
-        const measuredInnerContentHeight =
-          inlineContentMeasureRef.current?.getBoundingClientRect().height ?? 0;
-        const nextHeight = Math.ceil(
-          headerHeight +
-            measuredInnerContentHeight +
-            scrollAreaVerticalPadding
-        );
-
-        if (Math.abs(nextHeight - lastReportedInlineContentHeightRef.current) < 3) {
-          return;
-        }
-
-        lastReportedInlineContentHeightRef.current = nextHeight;
-        onInlineContentHeightChange(nextHeight);
-      });
-    };
-
-    measure();
-
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => {
-        if (frame !== null) {
-          window.cancelAnimationFrame(frame);
-        }
-        window.removeEventListener("resize", measure);
-      };
+  useLayoutEffect(() => {
+    if (variant === "inline") {
+      onInlineEditorModeChange?.(open && isPaintMode);
     }
-
-    const observer = new ResizeObserver(measure);
-    if (inlineHeaderRef.current) observer.observe(inlineHeaderRef.current);
-    if (inlineContentMeasureRef.current) {
-      observer.observe(inlineContentMeasureRef.current);
-    }
-    window.addEventListener("resize", measure);
-
-    return () => {
-      if (frame !== null) {
-        window.cancelAnimationFrame(frame);
-      }
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [onInlineContentHeightChange, variant]);
-
-  useEffect(() => {
-    if (variant !== "inline" || !onInlineEditorModeChange) return;
-    onInlineEditorModeChange(isPaintMode);
-    return () => {
-      onInlineEditorModeChange(false);
-    };
-  }, [isPaintMode, onInlineEditorModeChange, variant]);
+  }, [isPaintMode, onInlineEditorModeChange, open, variant]);
 
   const togglePaintMode = () => {
     void hapticSoftTick();
@@ -605,14 +612,13 @@ export function JumpToDateSheet({
     if (!open || !isPaintMode) return;
     let cancelled = false;
     const loadDayTypes = async () => {
-      setIsLoadingDayTypes(true);
-      setDayTypeError(null);
       try {
         const supabase = getSupabaseBrowser();
         if (!supabase) throw new Error("Supabase client not available");
         const {
           data: { user },
         } = await supabase.auth.getUser();
+        if (cancelled) return;
         if (!user?.id) {
           setDayTypes([]);
           return;
@@ -644,14 +650,13 @@ export function JumpToDateSheet({
             ];
           }) ?? [];
         setDayTypes(normalized);
+        setDayTypeError(null);
       } catch (error) {
         console.warn("Unable to load day types", error);
         if (cancelled) return;
-        setDayTypes([]);
         setDayTypeError("Unable to load day types right now.");
       } finally {
-        if (cancelled) return;
-        setIsLoadingDayTypes(false);
+        if (!cancelled) setIsLoadingDayTypes(false);
       }
     };
     void loadDayTypes();
@@ -661,49 +666,38 @@ export function JumpToDateSheet({
   }, [open, isPaintMode]);
 
   useEffect(() => {
-    if (!open || !isPaintMode) {
-      setSkills([]);
-      setMonuments([]);
-      setSkillsLoading(false);
-      setMonumentsLoading(false);
-      return;
-    }
+    if (!open || !isPaintMode) return;
     let cancelled = false;
     const loadConstraintOptions = async () => {
-      setSkillsLoading(true);
-      setMonumentsLoading(true);
       try {
         const supabase = getSupabaseBrowser();
         if (!supabase) throw new Error("Supabase client not available");
         const {
           data: { user },
         } = await supabase.auth.getUser();
-        if (!user?.id) {
-          if (!cancelled) {
-            setSkills([]);
-            setMonuments([]);
-          }
-          return;
-        }
-        const [skillsData, monumentsData] = await Promise.all([
-          getSkillsForUser(user.id).catch((error) => {
-            console.warn("Unable to load skills for constraints", error);
-            return [];
-          }),
-          getMonumentsForUser(user.id).catch((error) => {
-            console.warn("Unable to load monuments for constraints", error);
-            return [];
-          }),
-        ]);
         if (cancelled) return;
-        setSkills(skillsData ?? []);
-        setMonuments(monumentsData ?? []);
-      } catch (error) {
-        console.warn("Unable to load constraint options", error);
-        if (!cancelled) {
+        if (!user?.id) {
           setSkills([]);
           setMonuments([]);
+          return;
         }
+        const [skillsResult, monumentsResult] = await Promise.allSettled([
+          getSkillsForUser(user.id),
+          getMonumentsForUser(user.id),
+        ]);
+        if (cancelled) return;
+        if (skillsResult.status === "fulfilled") {
+          setSkills(skillsResult.value);
+        } else {
+          console.warn("Unable to load skills for constraints", skillsResult.reason);
+        }
+        if (monumentsResult.status === "fulfilled") {
+          setMonuments(monumentsResult.value);
+        } else {
+          console.warn("Unable to load monuments for constraints", monumentsResult.reason);
+        }
+      } catch (error) {
+        console.warn("Unable to load constraint options", error);
       } finally {
         if (!cancelled) {
           setSkillsLoading(false);
@@ -741,14 +735,13 @@ export function JumpToDateSheet({
       return { data: retry.data, error: retry.error };
     };
     const loadTimeBlocks = async () => {
-      setIsLoadingTimeBlocks(true);
-      setTimeBlockError(null);
       try {
         const supabase = getSupabaseBrowser();
         if (!supabase) throw new Error("Supabase client not available");
         const {
           data: { user },
         } = await supabase.auth.getUser();
+        if (cancelled) return;
         if (!user?.id) {
           setTimeBlocks([]);
           setDayTypeBlockMap(new Map());
@@ -1017,6 +1010,7 @@ export function JumpToDateSheet({
         });
 
         setTimeBlocks(sortedBlocks);
+        setTimeBlockError(null);
         setDayTypeBlockMap(byDayType);
         setBlockEnergy(energyMap);
         setBlockTypeMap(typeMap);
@@ -1032,23 +1026,9 @@ export function JumpToDateSheet({
       } catch (error) {
         console.warn("Unable to load time blocks for paint mode", error);
         if (cancelled) return;
-        setTimeBlocks([]);
-        setDayTypeBlockMap(new Map());
-        setBlockEnergy(new Map());
-        setBlockTypeMap(new Map());
-        setBlockLocation(new Map());
-        setBlockAllowAllHabitTypes(new Map());
-        setBlockAllowAllSkills(new Map());
-        setBlockAllowedSkillIds(new Map());
-        setBlockAllowAllAreas(new Map());
-        setBlockAllowedAreaIds(new Map());
-        setBlockAllowAllMonuments(new Map());
-        setBlockAllowedMonumentIds(new Map());
-        setBlockAllowedHabitTypes(new Map());
         setTimeBlockError("Unable to load time blocks right now.");
       } finally {
-        if (cancelled) return;
-        setIsLoadingTimeBlocks(false);
+        if (!cancelled) setIsLoadingTimeBlocks(false);
       }
     };
     void loadTimeBlocks();
@@ -1063,8 +1043,6 @@ export function JumpToDateSheet({
     router.push("/schedule/day-types/new");
   }, [onOpenChange, router]);
 
-  const formatHours = (value?: number) =>
-    Number.isFinite(value ?? NaN) ? `${(value as number).toFixed(1)}h` : "—";
   const isVisibleLevel = (level: (typeof ENERGY_LEVELS)[number]) => {
     const epsilon = 0.0001;
     const d = energyHours.day?.[level] ?? 0;
@@ -1074,87 +1052,6 @@ export function JumpToDateSheet({
   };
   const visibleLevels = ENERGY_LEVELS.filter(isVisibleLevel);
 
-  function EnergyFlame({ level }: { level: (typeof ENERGY_LEVELS)[number] }) {
-    return (
-      <span className="inline-flex align-middle" aria-hidden="true">
-        <FlameEmber
-          level={level.toUpperCase() as FlameLevel}
-          size="sm"
-          className="scale-90"
-        />
-      </span>
-    );
-  }
-
-  function EnergyHoursCell({
-    value,
-    level,
-    className,
-  }: {
-    value?: number;
-    level: (typeof ENERGY_LEVELS)[number];
-    className?: string;
-  }) {
-    return (
-      <div
-        className={cn(
-          "grid h-5 sm:h-6 grid-cols-[minmax(42px,1fr)_auto_auto] items-center justify-items-end gap-1 text-[10px] sm:text-[13px] leading-none whitespace-nowrap tabular-nums",
-          className
-        )}
-      >
-        <span className="justify-self-end">{formatHours(value)}</span>
-        <span className="text-white/40 justify-self-end">/</span>
-        <span className="text-white/70 justify-self-end">
-          <EnergyFlame level={level} />
-        </span>
-      </div>
-    );
-  }
-
-  const formatCompleteBy = (iso?: string | null) => {
-    if (!iso) return null;
-    const resolvedTz =
-      (timeZone && timeZone.trim()) ||
-      Intl.DateTimeFormat().resolvedOptions().timeZone ||
-      "UTC";
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return null;
-    const dateLabel = new Intl.DateTimeFormat(undefined, {
-      timeZone: resolvedTz,
-      month: "2-digit",
-      day: "2-digit",
-    }).format(date);
-    const timeLabel = new Intl.DateTimeFormat(undefined, {
-      timeZone: resolvedTz,
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(date);
-    return { dateLabel, timeLabel };
-  };
-
-  function GoalTickerCard({ goal }: { goal: LikelyGoal }) {
-    const completeBy = formatCompleteBy(goal.completionUtc);
-    return (
-      <div className="min-w-[220px] max-w-[260px] shrink-0 rounded-lg bg-[var(--surface-elevated)] px-2.5 py-1.5 text-white/90 shadow-[0_12px_30px_rgba(5,7,12,0.32)] sm:min-w-[240px] sm:max-w-[280px]">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[12px] sm:text-base">{goal.emoji ?? "🎯"}</span>
-          <span className="truncate text-[11px] sm:text-sm font-medium leading-tight">
-            {goal.title}
-          </span>
-        </div>
-        {completeBy ? (
-          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-white/60 leading-tight sm:text-[10px] sm:tracking-[0.12em]">
-            <span className="whitespace-nowrap">
-              COMPLETE BY {completeBy.dateLabel}
-            </span>
-            <span className="min-w-0 truncate text-[9px] font-normal uppercase leading-none text-white/45">
-              {completeBy.timeLabel}
-            </span>
-          </div>
-        ) : null}
-      </div>
-    );
-  }
   useEffect(() => {
     if (!open || !isPaintMode) return;
     let cancelled = false;
@@ -1166,7 +1063,7 @@ export function JumpToDateSheet({
           data: { user },
         } = await supabase.auth.getUser();
         const userId = user?.id ?? null;
-        if (!userId) return;
+        if (cancelled || !userId) return;
         const todayKey = formatDateKeyInTimeZone(new Date(), resolvedTimeZone);
         await supabase
           .from("day_types")
@@ -1205,6 +1102,7 @@ export function JumpToDateSheet({
         const {
           data: { user },
         } = await supabase.auth.getUser();
+        if (cancelled) return;
         if (!user?.id) {
           setAssignmentDayTypeId(null);
           return;
@@ -1248,22 +1146,19 @@ export function JumpToDateSheet({
   }, [currentDate]);
 
   const [visibleMonth, setVisibleMonth] = useState(initialMonth);
-  const [todayKey, setTodayKey] = useState<string | null>(null);
-  const computeTodayKey = useCallback(() => {
+  const todayKey = useMemo(() => {
+    if (!open) return null;
     try {
       return formatDateKeyInTimeZone(new Date(), resolvedTimeZone);
     } catch (error) {
       console.warn("Unable to resolve today key", error);
       return null;
     }
-  }, [resolvedTimeZone]);
+  }, [open, resolvedTimeZone]);
 
-  useEffect(() => {
-    if (open) {
-      setVisibleMonth(initialMonth);
-      setTodayKey(computeTodayKey());
-    }
-  }, [open, initialMonth, computeTodayKey]);
+  useLayoutEffect(() => {
+    setVisibleMonth(initialMonth);
+  }, [open, initialMonth]);
 
   useEffect(() => {
     if (!open) return;
@@ -1301,11 +1196,13 @@ export function JumpToDateSheet({
             next.add(key.trim());
           }
         });
-        setOverrideDates(next);
+        setOverrideDates((previous) => {
+          const retained = [...previous].filter((key) => key < startKey || key > endKey);
+          return new Set([...retained, ...next]);
+        });
       } catch (error) {
         if (!cancelled) {
           console.warn("Unable to load override dates", error);
-          setOverrideDates(new Set());
         }
       }
     };
@@ -1758,65 +1655,6 @@ export function JumpToDateSheet({
     ensurePaintBlockConstraintState,
     selectedPaintConstraintDayTypeId,
     selectedPaintTimeBlock,
-  ]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    let frame: number | null = null;
-    const measure = () => {
-      if (frame !== null) {
-        window.cancelAnimationFrame(frame);
-      }
-      frame = window.requestAnimationFrame(() => {
-        frame = null;
-        const preview = timeBlocksPreviewMeasureRef.current;
-        if (!preview) {
-          setTimeBlocksPreviewHeight(0);
-          return;
-        }
-        setTimeBlocksPreviewHeight(
-          Math.ceil(preview.getBoundingClientRect().height)
-        );
-      });
-    };
-
-    measure();
-
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => {
-        if (frame !== null) {
-          window.cancelAnimationFrame(frame);
-        }
-        window.removeEventListener("resize", measure);
-      };
-    }
-
-    const observer = new ResizeObserver(measure);
-    if (timeBlocksPreviewMeasureRef.current) {
-      observer.observe(timeBlocksPreviewMeasureRef.current);
-    }
-    window.addEventListener("resize", measure);
-
-    return () => {
-      if (frame !== null) {
-        window.cancelAnimationFrame(frame);
-      }
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [
-    isLoadingTimeBlocks,
-    isPaintMode,
-    highlightedBlockId,
-    isConstraintsMenuOpen,
-    paintSelectionLabel,
-    paintPreviewBlocks.length,
-    saveError,
-    selectedPaintTimeBlock,
-    showTimeBlocks,
-    timeBlockError,
   ]);
 
   useEffect(() => {
@@ -2439,6 +2277,12 @@ export function JumpToDateSheet({
     if (isPaintMode && dateKey) {
       if (paintSelectionKey !== dateKey) {
         void hapticSoftTick();
+        setAssignmentDayTypeId(null);
+        setSelectedDayTypeId(null);
+        setHasPendingAssignment(false);
+        setHighlightedBlockId(null);
+        setIsConstraintsMenuOpen(false);
+        setOpenPaintPicker(null);
       }
       setPaintSelectionKey(dateKey);
       setShowTimeBlocks(false);
@@ -2571,22 +2415,30 @@ export function JumpToDateSheet({
     ]
   );
 
-  function JumpToDateContent({
-    titleVariant,
-  }: {
-    titleVariant: "sheet" | "inline";
-  }) {
+  function renderContent() {
     const selectedPaintDayType =
       paintDayType ?? defaultDayTypeForSelection ?? null;
     const selectedPaintMode =
       selectedPaintDayType?.schedulerMode ?? "REGULAR";
     const isPaintPickerDisabled = isLoadingDayTypes;
+    const isPreviewLoading = isLoadingDayTypes || isLoadingTimeBlocks;
+    const emptyPreviewMessage = isPreviewLoading
+      ? "Loading time blocks…"
+      : timeBlockError ?? "No time blocks for this day type.";
     const isDesktopRailPresentation = presentation === "desktop-rail";
+    const isSnapshotLoading = !snapshot;
+    const energyGridClassName =
+      "grid grid-cols-[minmax(0,1fr)_minmax(0,5.625rem)] sm:grid-cols-[minmax(0,1fr)_minmax(0,8.75rem)] items-center justify-start gap-x-1.5 sm:gap-x-3 gap-y-0.5 sm:gap-y-1.5";
+    const goalRowClassName = "h-11 sm:h-13";
+    const goalPlaceholderClassName = cn(
+      goalRowClassName,
+      "flex items-center rounded-lg border border-white/5 bg-white/5 px-2 text-[10px] sm:text-sm text-white/70"
+    );
     const header = (
       <SheetHeader className="sticky top-0 z-20 border-b border-white/10 bg-[var(--surface-elevated)]/90 px-4 pt-3 pb-2 backdrop-blur">
         <div className="flex items-center justify-between gap-3">
           <div className="flex flex-col gap-1">
-            {titleVariant === "sheet" ? (
+            {variant === "sheet" ? (
               <SheetTitle className="text-base font-semibold tracking-tight text-zinc-500">
                 JUMP TO DATE
               </SheetTitle>
@@ -2608,7 +2460,10 @@ export function JumpToDateSheet({
       </SheetHeader>
     );
     const energyHoursSection = (
-      <div className="min-w-0 rounded-xl border border-white/5 bg-white/5 p-1.5 sm:p-2.5 w-full">
+      <div
+        aria-busy={isSnapshotLoading}
+        className="min-w-0 rounded-xl border border-white/5 bg-white/5 p-1.5 sm:p-2.5 w-full"
+      >
         <div className="flex items-center justify-between gap-2 whitespace-nowrap">
           <div className="text-[11px] sm:text-[12px] font-semibold uppercase tracking-[0.08em] sm:tracking-[0.12em] text-white/60 leading-tight whitespace-nowrap">
             Energy hours
@@ -2616,65 +2471,86 @@ export function JumpToDateSheet({
           <button
             type="button"
             onClick={cycleEnergyView}
+            disabled={isSnapshotLoading}
             className="text-center text-[10px] sm:text-[12px] uppercase tracking-[0.12em] sm:tracking-[0.14em] text-white/80 leading-none rounded-full bg-white/5 px-2 py-1.25 sm:px-2.5 sm:py-1.5 transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70 whitespace-nowrap"
           >
             {energyViewLabels[energyView]}
           </button>
         </div>
-        {visibleLevels.length === 0 ? (
-          <div className="mt-1.5 sm:mt-3 rounded-lg border border-white/5 bg-white/5 px-2 py-2 text-[10px] sm:text-sm text-white/70">
-            No energy windows found for this period.
-          </div>
-        ) : (
-          <div className="mt-1 w-full relative text-[11px] sm:text-[13px] text-white/80 leading-[1.1]">
-            {prevEnergyView ? (
+        {/* Reserve all six rows so snapshot refreshes keep the calendar in place. */}
+        <div className="flow-root min-h-[8.375rem] sm:min-h-[11.125rem]">
+          {isSnapshotLoading ? (
+            <div role="status" className={cn(energyGridClassName, "mt-1")}>
+              <span className="sr-only">Loading energy hours…</span>
+              {ENERGY_LEVELS.map((level) => (
+                <Fragment key={level}>
+                  <span aria-hidden className="h-2 w-10 rounded bg-white/10" />
+                  <span aria-hidden className="flex h-5 items-center justify-end sm:h-6">
+                    <span className="h-2 w-12 rounded bg-white/10" />
+                  </span>
+                </Fragment>
+              ))}
+            </div>
+          ) : visibleLevels.length === 0 ? (
+            <div className="mt-1.5 sm:mt-3 rounded-lg border border-white/5 bg-white/5 px-2 py-2 text-[10px] sm:text-sm text-white/70">
+              No energy windows found for this period.
+            </div>
+          ) : (
+            <div className="mt-1 w-full relative text-[11px] sm:text-[13px] text-white/80 leading-[1.1]">
+              {prevEnergyView ? (
+                <div
+                  className={cn(
+                    energyGridClassName,
+                    "absolute inset-0 transition-all duration-250 ease-out pointer-events-none",
+                    isPrevFading
+                      ? "opacity-0 translate-y-1"
+                      : "opacity-100 translate-y-0"
+                  )}
+                >
+                  {visibleLevels.map((level) => (
+                    <Fragment key={`${prevEnergyView}-${level}`}>
+                      <span className="text-white uppercase text-[10px] sm:text-[12px] leading-none">
+                        {level}
+                      </span>
+                      <EnergyHoursCell
+                        value={energyHours[prevEnergyView]?.[level]}
+                        level={level}
+                      />
+                    </Fragment>
+                  ))}
+                </div>
+              ) : null}
               <div
                 className={cn(
-                  "absolute inset-0 grid grid-cols-[minmax(74px,1fr)_minmax(90px,140px)] items-center justify-start gap-x-1.5 sm:gap-x-3 gap-y-0.5 sm:gap-y-1.5 transition-all duration-250 ease-out pointer-events-none",
-                  isPrevFading
+                  energyGridClassName,
+                  "transition-all duration-250 ease-out",
+                  isEnteringEnergy
                     ? "opacity-0 translate-y-1"
                     : "opacity-100 translate-y-0"
                 )}
               >
                 {visibleLevels.map((level) => (
-                  <Fragment key={`${prevEnergyView}-${level}`}>
+                  <Fragment key={`${energyView}-${level}`}>
                     <span className="text-white uppercase text-[10px] sm:text-[12px] leading-none">
                       {level}
                     </span>
                     <EnergyHoursCell
-                      value={energyHours[prevEnergyView]?.[level]}
+                      value={energyHours[energyView]?.[level]}
                       level={level}
                     />
                   </Fragment>
                 ))}
               </div>
-            ) : null}
-            <div
-              className={cn(
-                "grid grid-cols-[minmax(74px,1fr)_minmax(90px,140px)] items-center justify-start gap-x-1.5 sm:gap-x-3 gap-y-0.5 sm:gap-y-1.5 transition-all duration-250 ease-out",
-                isEnteringEnergy
-                  ? "opacity-0 translate-y-1"
-                  : "opacity-100 translate-y-0"
-              )}
-            >
-              {visibleLevels.map((level) => (
-                <Fragment key={`${energyView}-${level}`}>
-                  <span className="text-white uppercase text-[10px] sm:text-[12px] leading-none">
-                    {level}
-                  </span>
-                  <EnergyHoursCell
-                    value={energyHours[energyView]?.[level]}
-                    level={level}
-                  />
-                </Fragment>
-              ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     );
     const likelyGoalsSection = (
-      <div className="min-w-0 rounded-xl border border-white/5 bg-white/5 p-2 sm:p-2.5 w-full overflow-hidden">
+      <div
+        aria-busy={isSnapshotLoading}
+        className="min-w-0 rounded-xl border border-white/5 bg-white/5 p-2 sm:p-2.5 w-full overflow-hidden"
+      >
         <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.1em] sm:tracking-[0.12em] text-white/60">
           LIKELY TO BE COMPLETED
         </div>
@@ -2683,18 +2559,23 @@ export function JumpToDateSheet({
             <div className="text-[9px] sm:text-[10px] uppercase tracking-[0.12em] sm:tracking-[0.14em] text-white/50">
               LIKELY THIS WEEK
             </div>
-            {weekLikelyGoals.length === 0 ? (
-              <div className="rounded-lg border border-white/5 bg-white/5 px-2 py-2 text-[10px] sm:text-sm text-white/70">
+            {isSnapshotLoading ? (
+              <div role="status" className={goalPlaceholderClassName}>
+                <span className="sr-only">Loading likely goals for this week…</span>
+                <span aria-hidden className="h-2 w-24 rounded bg-white/10" />
+              </div>
+            ) : weekLikelyGoals.length === 0 ? (
+              <div className={goalPlaceholderClassName}>
                 No likely goals this week.
               </div>
             ) : (
               <Ticker
-                className="w-full"
+                className={cn("w-full", goalRowClassName)}
                 items={weekLikelyGoals}
                 speed={40}
                 trackClassName="flex flex-nowrap gap-1 sm:gap-2.5 pb-1 will-change-transform"
                 renderItem={(goal, index) => (
-                  <GoalTickerCard key={`${goal.id}-${index}`} goal={goal} />
+                  <GoalTickerCard key={`${goal.id}-${index}`} goal={goal} timeZone={resolvedTimeZone} />
                 )}
               />
             )}
@@ -2703,18 +2584,23 @@ export function JumpToDateSheet({
             <div className="text-[9px] sm:text-[10px] uppercase tracking-[0.12em] sm:tracking-[0.14em] text-white/50">
               LIKELY THIS MONTH
             </div>
-            {monthLikelyGoals.length === 0 ? (
-              <div className="rounded-lg border border-white/5 bg-white/5 px-2 py-2 text-[10px] sm:text-sm text-white/70">
+            {isSnapshotLoading ? (
+              <div role="status" className={goalPlaceholderClassName}>
+                <span className="sr-only">Loading likely goals for this month…</span>
+                <span aria-hidden className="h-2 w-24 rounded bg-white/10" />
+              </div>
+            ) : monthLikelyGoals.length === 0 ? (
+              <div className={goalPlaceholderClassName}>
                 No likely goals this month.
               </div>
             ) : (
               <Ticker
-                className="w-full"
+                className={cn("w-full", goalRowClassName)}
                 items={monthLikelyGoals}
                 speed={40}
                 trackClassName="flex flex-nowrap gap-1 sm:gap-2.5 pb-1 will-change-transform"
                 renderItem={(goal, index) => (
-                  <GoalTickerCard key={`${goal.id}-${index}`} goal={goal} />
+                  <GoalTickerCard key={`${goal.id}-${index}`} goal={goal} timeZone={resolvedTimeZone} />
                 )}
               />
             )}
@@ -2722,7 +2608,7 @@ export function JumpToDateSheet({
         </div>
       </div>
     );
-    const snapshotSection = snapshot ? (
+    const snapshotSection = (
       <div className="space-y-1.5 sm:space-y-2.5">
         <div className="flex items-center justify-between text-[10px] sm:text-xs font-semibold uppercase tracking-[0.12em] sm:tracking-[0.18em] text-white/70">
           <span className="text-white/80">Snapshot</span>
@@ -2733,31 +2619,23 @@ export function JumpToDateSheet({
           {likelyGoalsSection}
         </div>
       </div>
-    ) : null;
+    );
 
     return (
       <>
-        {titleVariant === "inline" ? (
-          <div ref={inlineHeaderRef}>{header}</div>
-        ) : (
-          header
-        )}
+        {header}
         <div
-          ref={titleVariant === "inline" ? inlineScrollAreaRef : undefined}
           className={cn(
             "flex min-h-0 flex-1 flex-col px-3 sm:px-4 pb-3.5 pt-1.5 sm:pt-2",
-            titleVariant === "inline"
-              ? "overflow-visible"
+            variant === "inline"
+              ? "shrink-0 overflow-visible"
               : "gap-2.5 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]"
           )}
           style={scrollAreaPadding}
         >
           <div
-            ref={
-              titleVariant === "inline" ? inlineContentMeasureRef : undefined
-            }
             className={
-              titleVariant === "inline" ? "flex flex-col gap-2.5" : "contents"
+              variant === "inline" ? "flex flex-col gap-2.5" : "contents"
             }
           >
             {isPaintMode ? (
@@ -2813,9 +2691,11 @@ export function JumpToDateSheet({
                           >
                             <span className="min-w-0 truncate">
                               {selectedPaintDayType?.name ??
-                                (dayTypeError
-                                  ? "Unavailable"
-                                  : "Select day type")}
+                                (isLoadingDayTypes
+                                  ? "Loading day types…"
+                                  : dayTypeError
+                                    ? "Unavailable"
+                                    : "Select day type")}
                             </span>
                             <ChevronDown
                               className={cn(
@@ -2909,7 +2789,7 @@ export function JumpToDateSheet({
                             )}
                           >
                             <span className="min-w-0 truncate">
-                              {formatSchedulerMode(selectedPaintMode)}
+                              {isLoadingDayTypes ? "—" : formatSchedulerMode(selectedPaintMode)}
                             </span>
                             <ChevronDown
                               className={cn(
@@ -3047,25 +2927,20 @@ export function JumpToDateSheet({
                       <motion.div
                         initial={false}
                         animate={{
-                          height: showTimeBlocks
-                            ? timeBlocksPreviewHeight
-                            : 0,
+                          gridTemplateRows: showTimeBlocks ? "1fr" : "0fr",
                         }}
                         transition={{
-                          height: {
-                            duration: showTimeBlocks ? 0.75 : 0.45,
-                            ease: [0.22, 1, 0.36, 1],
-                          },
+                          duration: showTimeBlocks ? 0.75 : 0.45,
+                          ease: [0.22, 1, 0.36, 1],
                         }}
-                        className={cn(
-                          "overflow-hidden",
-                          !showTimeBlocks && "pointer-events-none"
-                        )}
+                        className="grid"
+                        inert={!showTimeBlocks}
                         aria-hidden={!showTimeBlocks}
                       >
-                        <div ref={timeBlocksPreviewMeasureRef} className="pt-2">
+                        <div className="min-h-0 overflow-hidden">
                           <motion.div
                             initial={false}
+                            className="pt-2"
                             animate={{
                               opacity: showTimeBlocks ? 1 : 0,
                               y: showTimeBlocks ? 0 : -10,
@@ -3085,19 +2960,6 @@ export function JumpToDateSheet({
                               },
                             }}
                           >
-                            {timeBlockError ? (
-                              <div className="rounded-md border border-white/[0.06] bg-black/30 px-2.5 py-1.5 text-[12px] sm:text-sm text-white/65">
-                                {timeBlockError}
-                              </div>
-                            ) : isLoadingTimeBlocks ? (
-                              <div className="rounded-md border border-white/[0.06] bg-black/30 px-2.5 py-1.5 text-[12px] sm:text-sm text-white/65">
-                                Loading time blocks…
-                              </div>
-                            ) : paintPreviewBlocks.length === 0 ? (
-                              <div className="rounded-md border border-white/[0.06] bg-black/30 px-2.5 py-1.5 text-[12px] sm:text-sm text-white/65">
-                                No time blocks for this day type.
-                              </div>
-                            ) : (
                               <div className="space-y-2">
                                 {saveError ? (
                                   <div className="rounded-md border border-amber-200/40 bg-amber-200/10 px-2.5 py-1.5 text-[12px] sm:text-sm text-amber-100">
@@ -3108,6 +2970,8 @@ export function JumpToDateSheet({
                                   blocks={paintPreviewBlocks}
                                   selectedId={highlightedBlockId}
                                   onSelect={setHighlightedBlockId}
+                                  emptyMessage={emptyPreviewMessage}
+                                  loading={isPreviewLoading}
                                 />
                                 {selectedPaintTimeBlock ? (
                                   <Fragment>
@@ -3962,7 +3826,6 @@ export function JumpToDateSheet({
                                   </Fragment>
                                 ) : null}
                               </div>
-                            )}
                           </motion.div>
                         </div>
                       </motion.div>
@@ -3971,7 +3834,7 @@ export function JumpToDateSheet({
                 ) : null}
               </div>
             </div>
-          ) : isDesktopRailPresentation && snapshot ? (
+          ) : isDesktopRailPresentation ? (
             likelyGoalsSection
           ) : (
             snapshotSection
@@ -4199,7 +4062,7 @@ export function JumpToDateSheet({
                 </button>
               </div>
             )}
-            {!isPaintMode && isDesktopRailPresentation && snapshot
+            {!isPaintMode && isDesktopRailPresentation
               ? energyHoursSection
               : null}
             </div>
@@ -4221,6 +4084,7 @@ export function JumpToDateSheet({
   );
 
   if (variant === "inline") {
+    if (!open) return null;
     return (
       <>
         <div
@@ -4232,7 +4096,7 @@ export function JumpToDateSheet({
           )}
           onClick={(event) => event.stopPropagation()}
         >
-          <JumpToDateContent titleVariant="inline" />
+          {renderContent()}
         </div>
         {overlayWindowModal}
       </>
@@ -4249,7 +4113,7 @@ export function JumpToDateSheet({
             className
           )}
         >
-          <JumpToDateContent titleVariant="sheet" />
+          {renderContent()}
         </SheetContent>
       </Sheet>
       {overlayWindowModal}

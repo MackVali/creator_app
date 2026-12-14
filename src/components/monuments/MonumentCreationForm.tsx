@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import { getCatsForUser } from "@/lib/data/cats";
@@ -28,6 +28,7 @@ const UNCATEGORIZED_GROUP_LABEL = "Uncategorized";
 
 type MonumentCreationFormProps = {
   onCreate?: () => void;
+  onCancel?: () => void;
   submitLabel?: string;
   submitButtonClassName?: string;
   variant?: "default" | "dialog";
@@ -43,6 +44,7 @@ type SkillGroup = {
 
 export function MonumentCreationForm({
   onCreate,
+  onCancel,
   submitLabel = "Create monument",
   submitButtonClassName,
   variant = "default",
@@ -292,11 +294,11 @@ export function MonumentCreationForm({
         <div
           className={
             isDialogVariant
-              ? "flex min-w-[64px] basis-[18%] flex-col gap-1.5"
+              ? "flex min-w-[64px] basis-[18%] flex-col"
               : "min-w-[72px] basis-[20%] flex flex-col gap-2"
           }
         >
-          <Label htmlFor="monument-emoji" className={labelClassName}>
+          <Label htmlFor="monument-emoji" className={isDialogVariant ? "sr-only" : labelClassName}>
             Icon
           </Label>
           <Input
@@ -314,11 +316,11 @@ export function MonumentCreationForm({
         <div
           className={
             isDialogVariant
-              ? "flex min-w-0 flex-1 basis-[82%] flex-col gap-1.5"
+              ? "flex min-w-0 flex-1 basis-[82%] flex-col"
               : "basis-[80%] flex-1 min-w-0 flex flex-col gap-2"
           }
         >
-          <Label htmlFor="monument-title" className={labelClassName}>
+          <Label htmlFor="monument-title" className={isDialogVariant ? "sr-only" : labelClassName}>
             Title
           </Label>
           <Input
@@ -471,17 +473,7 @@ export function MonumentCreationForm({
               );
             })}
           </div>
-        ) : (
-          <p
-            className={
-              isDialogVariant
-                ? "text-[10px] font-semibold uppercase tracking-[0.18em] text-white/36"
-                : "text-xs font-semibold uppercase tracking-[0.15em] text-red-400"
-            }
-          >
-            IMPORTANT
-          </p>
-        )}
+        ) : null}
       </div>
 
       {error ? (
@@ -496,6 +488,31 @@ export function MonumentCreationForm({
         </div>
       ) : null}
 
+      {isDialogVariant ? (
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            type="button"
+            onClick={onCancel}
+            disabled={loading}
+            aria-label="Cancel"
+            variant="cancelSquare"
+            size="iconSquare"
+            className="h-8 w-8 shrink-0 drop-shadow-xl touch-manipulation"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+          <Button
+            type="submit"
+            disabled={loading}
+            aria-label="Create monument"
+            variant="confirmSquare"
+            size="iconSquare"
+            className="h-8 w-8 shrink-0 drop-shadow-xl touch-manipulation"
+          >
+            <Check className="h-4 w-4" />
+          </Button>
+        </div>
+      ) : (
       <div
         className={
           isDialogVariant
@@ -516,6 +533,7 @@ export function MonumentCreationForm({
           {loading ? "Creating..." : submitLabel}
         </Button>
       </div>
+      )}
     </form>
   );
 }
