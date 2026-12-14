@@ -29,6 +29,10 @@ import {
   type ProjectCardMorphOrigin,
 } from "./ProjectRow";
 import type { FabEditTarget } from "@/components/ui/Fab";
+import {
+  DETAIL_ROW_EMOJI_CLASS,
+  GOAL_LIBRARY_ROW_CLASS,
+} from "@/components/ui/detail-row-styles";
 import { normalizeGoalStatus } from "@/lib/goals/status";
 import { GoalWorkspace } from "./GoalWorkspace";
 import {
@@ -883,7 +887,7 @@ function GoalCardImpl({
             onPointerCancel={handleShellPointerCancel}
             onPointerLeave={handleShellPointerCancel}
             onContextMenu={handleShellContextMenu}
-            className={`flex min-h-[48px] w-full items-center gap-1.5 px-2 py-0.5 text-left sm:min-h-[50px] sm:px-2 ${defaultLongPressEditClass}`}
+            className={`${GOAL_LIBRARY_ROW_CLASS} ${defaultLongPressEditClass}`}
             {...shellMotionProps}
           >
             {isListCompleted ? (
@@ -982,7 +986,7 @@ function GoalCardImpl({
             <ProgressRing progress={progress} />
           )}
             <div
-              className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[14px] leading-none opacity-65 grayscale"
+              className={DETAIL_ROW_EMOJI_CLASS}
               aria-hidden="true"
             >
               {itemIcon}

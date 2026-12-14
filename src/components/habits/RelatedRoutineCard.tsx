@@ -30,6 +30,7 @@ import {
 import { arrayMove, SortableContext, useSortable } from "@dnd-kit/sortable";
 import FlameEmber from "@/components/FlameEmber";
 import { useFabCreation } from "@/components/ui/FabCreationContext";
+import { DETAIL_ROW_EMOJI_CLASS } from "@/components/ui/detail-row-styles";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import { hapticLongPress } from "@/lib/haptics/creatorHaptics";
 
@@ -510,7 +511,7 @@ function DraggableRoutineHabitRow({
       }}
       dragHandle={
         <span
-          className="flex h-[18px] w-[18px] shrink-0 touch-none cursor-grab items-center justify-center text-[14px] leading-none opacity-65 grayscale active:cursor-grabbing"
+          className={`${DETAIL_ROW_EMOJI_CLASS} touch-none cursor-grab active:cursor-grabbing`}
           {...attributes}
           {...listeners}
           data-routine-habit-drag-handle="true"
@@ -582,7 +583,7 @@ function StaticRoutineHabitRow({
       onPointerLeave={onPointerLeave}
       onTouchEnd={onTouchEnd}
       dragHandle={
-        <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[14px] leading-none opacity-65 grayscale">
+        <span className={DETAIL_ROW_EMOJI_CLASS}>
           {habit.skillIcon || fallbackIcon}
         </span>
       }
@@ -1987,7 +1988,7 @@ export function RelatedRoutineCard({
                 </svg>
               </div>
               <div
-                className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[14px] leading-none opacity-65 grayscale"
+                className={DETAIL_ROW_EMOJI_CLASS}
                 aria-hidden="true"
               >
                 {labelIcon}

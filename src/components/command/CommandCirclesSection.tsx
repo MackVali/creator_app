@@ -4460,6 +4460,14 @@ function CircleCommandDetail({
       : detailMembers
           .filter((member) => member.status === "ACTIVE")
           .map(normalizeFullMember);
+  const habitRowSkills = useMemo(
+    () =>
+      ownerSkills.map((skill) => ({
+        ...skill,
+        icon: skill.icon?.trim() || null,
+      })),
+    [ownerSkills],
+  );
   const skillConstraintOptions = useMemo(() => {
     const options = ownerSkills.map((skill) => ({
       id: skill.id,
@@ -4644,7 +4652,7 @@ function CircleCommandDetail({
             )}
           </header>
 
-          <div className="grid w-full grid-cols-1 gap-5 lg:gap-6 xl:auto-rows-min xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+          <div className="grid w-full grid-cols-1 gap-5 [--detail-row-emoji-font-size:18px] [--detail-row-emoji-slot:22px] lg:gap-6 xl:auto-rows-min xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
             <section className="relative min-h-[260px] min-w-0 space-y-4 px-3 py-4 sm:p-7">
               <CircleViewToggle value={circleView} onChange={setCircleView} />
               <MonumentGoalsList
@@ -4664,7 +4672,7 @@ function CircleCommandDetail({
               circleId={circle.id}
               sourceLabel={circle.name}
               circleHabits={detailHabits ?? []}
-              circleOwnerSkills={ownerSkills}
+              circleOwnerSkills={habitRowSkills}
               circleHabitsLoading={detailHabits === null}
               circleHabitsError={membersError}
             />

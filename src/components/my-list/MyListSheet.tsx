@@ -209,12 +209,6 @@ const MY_LIST_SCHEDULE_PRESENTATION_KIND = "project-schedule-card";
 const MY_LIST_GOAL_ROW_DOUBLE_TAP_MS = 325;
 const MY_LIST_COMPLETED_GOAL_ICON_CLASS =
   "shimmer-border-complete focus-pomo-start-glint relative isolate overflow-hidden border-green-900/45 bg-[linear-gradient(155deg,rgba(34,197,94,0.94)_0%,rgba(22,163,74,0.97)_48%,rgba(21,128,61,0.98)_100%)] text-white ring-1 ring-green-900/45 shadow-[0_6px_12px_rgba(3,83,45,0.22),inset_0_1px_0_rgba(255,255,255,0.12),inset_0_-1px_4px_rgba(0,0,0,0.12)]";
-const MY_LIST_COMPLETION_EXIT_TIMING = {
-  confirmationPauseMs: 320,
-  exitDurationMs: 220,
-  cleanupBufferMs: 60,
-  exitDistancePx: 16,
-} as const;
 const MY_LIST_CHECKBOX_TARGET_SELECTOR = "[data-my-list-checkbox]";
 const MY_LIST_SCHEDULE_DRAG_BLOCKED_TARGET_SELECTOR = [
   "input",
@@ -1006,15 +1000,10 @@ type MyListVisibleTodoRow =
   | { rowType: "task"; task: TaskLite }
   | { rowType: "manual"; row: MyListManualRow }
   | { rowType: "pinnedSource"; row: MyListPinnedSourceRow };
-type MyListCompletionExitPhase = "confirming" | "exiting";
-type MyListCompletionExitState = {
-  phase: MyListCompletionExitPhase;
-  completedAt: string;
+type MyListSessionTodoRow = {
+  listId: string | null;
+  index: number;
   visibleRow: MyListVisibleTodoRow;
-};
-type MyListCompletionExitTimers = {
-  exit: ReturnType<typeof setTimeout>;
-  cleanup: ReturnType<typeof setTimeout>;
 };
 
 type MyListActiveView = "list" | "matrix";
@@ -1134,8 +1123,6 @@ type MyListSortableManualTodoRowProps = {
   rowKey: MyListSortableTodoRowKey;
   rowType: MyListVisibleTodoRow["rowType"];
   disabled: boolean;
-  completionExitPhase?: MyListCompletionExitPhase | null;
-  prefersReducedMotion: boolean | null;
   reorderGroup: MyListManualReorderGroup | null;
   children: (props: MyListSortableManualTodoHandleProps) => ReactNode;
 };
@@ -1630,8 +1617,6 @@ function MyListSortableManualTodoRow({
   rowKey,
   rowType,
   disabled,
-  completionExitPhase,
-  prefersReducedMotion,
   reorderGroup,
   children,
 }: MyListSortableManualTodoRowProps) {
@@ -1653,8 +1638,6 @@ function MyListSortableManualTodoRow({
     } satisfies MyListManualReorderOverData,
   });
 
-  const isCompletionExiting = completionExitPhase === "exiting";
-
   return (
     <div
       ref={setNodeRef}
@@ -1665,30 +1648,7 @@ function MyListSortableManualTodoRow({
       }}
       className={clsx("relative", isDragging && "z-30")}
     >
-      <motion.div
-        initial={false}
-        animate={
-          isCompletionExiting
-            ? {
-                height: 0,
-                opacity: 0,
-                y: prefersReducedMotion
-                  ? 0
-                  : MY_LIST_COMPLETION_EXIT_TIMING.exitDistancePx,
-              }
-            : { height: "auto", opacity: 1, y: 0 }
-        }
-        transition={{
-          duration: prefersReducedMotion
-            ? 0
-            : MY_LIST_COMPLETION_EXIT_TIMING.exitDurationMs / 1000,
-          ease: [0.22, 1, 0.36, 1],
-        }}
-        className={clsx(isCompletionExiting && "overflow-hidden")}
-        style={{ transformOrigin: "top" }}
-      >
-        {children({ attributes, listeners, setActivatorNodeRef, isDragging })}
-      </motion.div>
+      {children({ attributes, listeners, setActivatorNodeRef, isDragging })}
     </div>
   );
 }
@@ -1846,9 +1806,9 @@ export function MyListSheet({
     pendingPinnedGoalProjectCompletionIds,
     setPendingPinnedGoalProjectCompletionIds,
   ] = useState<Set<string>>(() => new Set());
-  const [completionExitRows, setCompletionExitRows] = useState<
-    Partial<Record<MyListSortableTodoRowKey, MyListCompletionExitState>>
-  >({});
+  const [sessionTodoRows, setSessionTodoRows] = useState<
+    ReadonlyMap<MyListSortableTodoRowKey, MyListSessionTodoRow>
+  >(() => new Map());
   const [isScheduleDragActive, setIsScheduleDragActive] = useState(false);
   const [activeManualReorderRowId, setActiveManualReorderRowId] =
     useState<MyListSortableTodoRowKey | null>(null);
@@ -1909,9 +1869,6 @@ export function MyListSheet({
     manuallySelected: false,
     preferredSystemKey: null as string | null,
   });
-  const completionExitTimersRef = useRef(
-    new Map<MyListSortableTodoRowKey, MyListCompletionExitTimers>(),
-  );
   const sheetTouchStartYRef = useRef<number | null>(null);
   const scheduleDragPressRef = useRef<MyListScheduleDragPress | null>(null);
   const manualUpgradePressRef = useRef<MyListManualUpgradePress | null>(null);
@@ -1959,6 +1916,7 @@ export function MyListSheet({
   );
   useEffect(() => {
     setSelectedListId(null);
+    setSessionTodoRows(new Map());
     setCustomLists([]);
     setAreCustomListsLoaded(false);
     setIsListSelectorOpen(false);
@@ -2123,95 +2081,6 @@ export function MyListSheet({
     }),
     [],
   );
-  const clearCompletionExitTimers = useCallback(
-    (rowKey: MyListSortableTodoRowKey) => {
-      const timers = completionExitTimersRef.current.get(rowKey);
-      if (!timers) return;
-
-      clearTimeout(timers.exit);
-      clearTimeout(timers.cleanup);
-      completionExitTimersRef.current.delete(rowKey);
-    },
-    [],
-  );
-  const cancelCompletionExit = useCallback(
-    (rowKey: MyListSortableTodoRowKey) => {
-      clearCompletionExitTimers(rowKey);
-      setCompletionExitRows((currentRows) => {
-        if (!currentRows[rowKey]) return currentRows;
-
-        const nextRows = { ...currentRows };
-        delete nextRows[rowKey];
-        return nextRows;
-      });
-    },
-    [clearCompletionExitTimers],
-  );
-  const beginCompletionExit = useCallback(
-    (
-      rowKey: MyListSortableTodoRowKey,
-      completedAt: string,
-      visibleRow: MyListVisibleTodoRow,
-    ) => {
-      clearCompletionExitTimers(rowKey);
-      setCompletionExitRows((currentRows) => ({
-        ...currentRows,
-        [rowKey]: {
-          phase: "confirming",
-          completedAt,
-          visibleRow,
-        },
-      }));
-
-      const exit = setTimeout(() => {
-        setCompletionExitRows((currentRows) => {
-          const currentRow = currentRows[rowKey];
-          if (!currentRow || currentRow.completedAt !== completedAt) {
-            return currentRows;
-          }
-
-          return {
-            ...currentRows,
-            [rowKey]: {
-              ...currentRow,
-              phase: "exiting",
-            },
-          };
-        });
-      }, MY_LIST_COMPLETION_EXIT_TIMING.confirmationPauseMs);
-
-      const cleanupDelay =
-        MY_LIST_COMPLETION_EXIT_TIMING.confirmationPauseMs +
-        MY_LIST_COMPLETION_EXIT_TIMING.exitDurationMs +
-        MY_LIST_COMPLETION_EXIT_TIMING.cleanupBufferMs;
-      const cleanup = setTimeout(() => {
-        setCompletionExitRows((currentRows) => {
-          const currentRow = currentRows[rowKey];
-          if (!currentRow || currentRow.completedAt !== completedAt) {
-            return currentRows;
-          }
-
-          const nextRows = { ...currentRows };
-          delete nextRows[rowKey];
-          return nextRows;
-        });
-        completionExitTimersRef.current.delete(rowKey);
-      }, cleanupDelay);
-
-      completionExitTimersRef.current.set(rowKey, { exit, cleanup });
-    },
-    [clearCompletionExitTimers],
-  );
-  useEffect(() => {
-    const completionExitTimers = completionExitTimersRef.current;
-    return () => {
-      completionExitTimers.forEach((timers) => {
-        clearTimeout(timers.exit);
-        clearTimeout(timers.cleanup);
-      });
-      completionExitTimers.clear();
-    };
-  }, []);
   const manualReorderCollisionDetection = useCallback<CollisionDetection>(
     (args) => {
       const activeData = readManualReorderOverData(args.active.data.current);
@@ -2385,15 +2254,6 @@ export function MyListSheet({
     () => (isDefaultMyList ? tasks : []),
     [isDefaultMyList, tasks],
   );
-  const activeVisibleTasks = useMemo(
-    () =>
-      visibleTasks.filter(
-        (task) =>
-          task.stage?.toString().toUpperCase() !== "PERFECT" ||
-          Boolean(completionExitRows[`task:${task.id}`]),
-      ),
-    [completionExitRows, visibleTasks],
-  );
   const visiblePinnedSourceRows = useMemo(
     () => (isDefaultMyList ? sanitizePinnedSourceRows(pinnedSourceRows) : []),
     [isDefaultMyList, pinnedSourceRows],
@@ -2411,23 +2271,6 @@ export function MyListSheet({
     () => visiblePinnedSourceRows,
     [visiblePinnedSourceRows],
   );
-  const activeManualRows = useMemo(
-    () =>
-      manualRows.filter((row) => row.listId === selectedListId && !row.done),
-    [manualRows, selectedListId],
-  );
-  const hasListRows =
-    activeVisibleTasks.length > 0 ||
-    groupablePinnedSourceRows.length > 0 ||
-    activeManualRows.length > 0 ||
-    (isMonumentLensActive &&
-      (monuments?.some((monument) => monument.id.trim()) ?? false)) ||
-    open;
-  const visibleListRowCount =
-    activeVisibleTasks.length +
-    groupablePinnedSourceRows.length +
-    activeManualRows.length +
-    (open ? 1 : 0);
   const visibleManualRows = useMemo(
     () =>
       open
@@ -2442,100 +2285,115 @@ export function MyListSheet({
         : manualRows.filter((row) => row.listId === selectedListId),
     [defaultPriority.id, manualRows, open, selectedListId],
   );
-  const visibleManualRowsByAnchor = useMemo(() => {
-    const rowsByAnchor = new Map<MyListRowKey, MyListManualRow[]>();
-
-    visibleManualRows.forEach((row) => {
-      if (!row.insertAfterRowKey) return;
-
-      const currentRows = rowsByAnchor.get(row.insertAfterRowKey) ?? [];
-      currentRows.push(row);
-      rowsByAnchor.set(row.insertAfterRowKey, currentRows);
-    });
-
-    return rowsByAnchor;
-  }, [visibleManualRows]);
-  const unanchoredVisibleManualRows = useMemo(
-    () => visibleManualRows.filter((row) => !row.insertAfterRowKey),
-    [visibleManualRows],
-  );
-  const visibleTodoRows = useMemo<MyListVisibleTodoRow[]>(() => {
-    const rows: MyListVisibleTodoRow[] = [];
-    const renderedManualRowIds = new Set<string>();
-    const renderedRowKeys = new Set<MyListSortableTodoRowKey>();
-    const pushRow = (visibleRow: MyListVisibleTodoRow) => {
-      rows.push(visibleRow);
+  const todoSourceRows = useMemo<MyListVisibleTodoRow[]>(() => {
+    const rowsByKey = new Map<MyListSortableTodoRowKey, MyListVisibleTodoRow>();
+    const addRow = (visibleRow: MyListVisibleTodoRow) => {
       const rowKey = getSortableTodoRowKey(visibleRow);
-      if (rowKey) {
-        renderedRowKeys.add(rowKey);
+      if (rowKey && !rowsByKey.has(rowKey)) {
+        rowsByKey.set(rowKey, visibleRow);
       }
     };
+    visibleTasks.forEach((task) => addRow({ rowType: "task", task }));
+    groupablePinnedSourceRows.forEach((row) =>
+      addRow({ rowType: "pinnedSource", row }),
+    );
+    visibleManualRows.forEach((row) => addRow({ rowType: "manual", row }));
 
-    const appendAnchoredManualRows = (anchorKey: MyListRowKey) => {
-      const anchoredRows = visibleManualRowsByAnchor.get(anchorKey) ?? [];
+    const rowsToRestore: Array<{ index: number; row: MyListVisibleTodoRow }> =
+      [];
+    if (open) {
+      sessionTodoRows.forEach(({ listId, index, visibleRow }, rowKey) => {
+        if (listId !== selectedListId) return;
 
-      anchoredRows.forEach((row) => {
-        if (renderedManualRowIds.has(row.id)) return;
-
-        renderedManualRowIds.add(row.id);
-        pushRow({ rowType: "manual", row });
-        appendAnchoredManualRows(`manual:${row.id}`);
+        const liveRow = rowsByKey.get(rowKey);
+        // The parent sorts tasks into a separate block when their stage changes.
+        // Manual and pinned rows already have a persisted order that users can edit.
+        if (liveRow && liveRow.rowType !== "task") return;
+        rowsByKey.delete(rowKey);
+        // A refresh can temporarily omit a row while its completion syncs.
+        rowsToRestore.push({ index, row: liveRow ?? visibleRow });
       });
-    };
+    }
 
-    visibleTasks.forEach((task) => {
-      pushRow({ rowType: "task", task });
-      appendAnchoredManualRows(`task:${task.id}`);
-    });
+    const rows = Array.from(rowsByKey.values());
+    rowsToRestore.sort((left, right) => left.index - right.index);
+    rowsToRestore.forEach(({ index, row }) => rows.splice(index, 0, row));
 
-    groupablePinnedSourceRows.forEach((row) => {
-      pushRow({ rowType: "pinnedSource", row });
-    });
-
-    unanchoredVisibleManualRows.forEach((row) => {
-      if (renderedManualRowIds.has(row.id)) return;
-
-      renderedManualRowIds.add(row.id);
-      pushRow({ rowType: "manual", row });
-      appendAnchoredManualRows(`manual:${row.id}`);
-    });
-
-    visibleManualRows.forEach((row) => {
-      if (renderedManualRowIds.has(row.id)) return;
-
-      renderedManualRowIds.add(row.id);
-      pushRow({ rowType: "manual", row });
-    });
-
-    Object.entries(completionExitRows).forEach(([rowKey, exitState]) => {
-      if (
-        !exitState ||
-        renderedRowKeys.has(rowKey as MyListSortableTodoRowKey)
-      ) {
-        return;
-      }
-      if (!isDefaultMyList) {
-        if (
-          exitState.visibleRow.rowType !== "manual" ||
-          exitState.visibleRow.row.listId !== selectedListId
-        )
-          return;
-      }
-
-      pushRow(exitState.visibleRow);
-    });
+    const draft = visibleManualRows.find(
+      (row) => row.id === EMPTY_DRAFT_MANUAL_ROW_ID,
+    );
+    if (draft) rows.push({ rowType: "manual", row: draft });
 
     return rows;
   }, [
-    completionExitRows,
-    isDefaultMyList,
-    selectedListId,
-    unanchoredVisibleManualRows,
-    visibleManualRows,
-    visibleManualRowsByAnchor,
     groupablePinnedSourceRows,
+    open,
+    selectedListId,
+    sessionTodoRows,
+    visibleManualRows,
     visibleTasks,
   ]);
+  const keepTodoInSession = useCallback(
+    (visibleRow: MyListVisibleTodoRow) => {
+      const rowKey = getSortableTodoRowKey(visibleRow);
+      const index = todoSourceRows.indexOf(visibleRow);
+      if (!open || !rowKey || index < 0) return;
+
+      setSessionTodoRows((currentRows) => {
+        if (currentRows.has(rowKey)) return currentRows;
+
+        return new Map(currentRows).set(rowKey, {
+          listId: selectedListId,
+          index,
+          visibleRow,
+        });
+      });
+    },
+    [open, selectedListId, todoSourceRows],
+  );
+  const forgetSessionTodo = useCallback((rowKey: MyListSortableTodoRowKey) => {
+    setSessionTodoRows((currentRows) => {
+      if (!currentRows.has(rowKey)) return currentRows;
+
+      const nextRows = new Map(currentRows);
+      nextRows.delete(rowKey);
+      return nextRows;
+    });
+  }, []);
+
+  const visibleTodoRows = useMemo(() => {
+    const rowsByAnchor = new Map<MyListRowKey, MyListVisibleTodoRow[]>();
+    todoSourceRows.forEach((visibleRow) => {
+      if (visibleRow.rowType !== "manual") return;
+
+      const anchorKey = visibleRow.row.insertAfterRowKey;
+      if (!anchorKey) return;
+
+      const anchoredRows = rowsByAnchor.get(anchorKey) ?? [];
+      anchoredRows.push(visibleRow);
+      rowsByAnchor.set(anchorKey, anchoredRows);
+    });
+
+    const rows = new Set<MyListVisibleTodoRow>();
+    const appendRow = (visibleRow: MyListVisibleTodoRow) => {
+      if (rows.has(visibleRow)) return;
+      rows.add(visibleRow);
+
+      const rowKey = getSortableTodoRowKey(visibleRow);
+      if (rowKey && visibleRow.rowType !== "pinnedSource") {
+        rowsByAnchor.get(rowKey)?.forEach(appendRow);
+      }
+    };
+
+    todoSourceRows.forEach((visibleRow) => {
+      if (visibleRow.rowType !== "manual" || !visibleRow.row.insertAfterRowKey) {
+        appendRow(visibleRow);
+      }
+    });
+    todoSourceRows.forEach((visibleRow) => rows.add(visibleRow));
+
+    return Array.from(rows);
+  }, [todoSourceRows]);
   useEffect(() => {
     setPinnedSourceCompletions((currentCompletions) => {
       const nextCompletions = { ...currentCompletions };
@@ -2558,7 +2416,7 @@ export function MyListSheet({
     () =>
       visibleTodoRows.filter((visibleRow) => {
         const rowKey = getSortableTodoRowKey(visibleRow);
-        if (rowKey && completionExitRows[rowKey]) {
+        if (open && rowKey && sessionTodoRows.has(rowKey)) {
           return true;
         }
 
@@ -2582,7 +2440,8 @@ export function MyListSheet({
         return !done;
       }),
     [
-      completionExitRows,
+      open,
+      sessionTodoRows,
       pinnedSourceCompletions,
       taskOverrides,
       visibleTodoRows,
@@ -2592,7 +2451,7 @@ export function MyListSheet({
     () =>
       visibleTodoRows.filter((visibleRow) => {
         const rowKey = getSortableTodoRowKey(visibleRow);
-        if (rowKey && completionExitRows[rowKey]) {
+        if (open && rowKey && sessionTodoRows.has(rowKey)) {
           return false;
         }
 
@@ -2633,16 +2492,18 @@ export function MyListSheet({
     [
       creatorDayBoundary.currentStart,
       creatorDayBoundary.nextRollover,
-      completionExitRows,
+      open,
+      sessionTodoRows,
       pinnedSourceCompletions,
       taskOverrides,
       visibleTodoRows,
     ],
   );
+  const hasListRows =
+    activeTodoRows.length > 0 ||
+    (isMonumentLensActive && monumentRows.length > 0) ||
+    open;
   const completedTodoCount = completedTodoRows.length;
-  const completedRevealRowCount = areCompletedTodosVisible
-    ? completedTodoCount
-    : 0;
   const skillLookup = useMemo(
     () => new Map(skills.map((skill) => [skill.id, skill])),
     [skills],
@@ -2792,6 +2653,7 @@ export function MyListSheet({
       const normalizedRowId = rowId.trim();
       if (!normalizedRowId) return;
 
+      forgetSessionTodo(`manual:${normalizedRowId}`);
       setManualRows((currentRows) => {
         if (!currentRows.some((row) => row.id === normalizedRowId)) {
           return currentRows;
@@ -2816,7 +2678,7 @@ export function MyListSheet({
         currentRowKey === `manual:${normalizedRowId}` ? null : currentRowKey,
       );
     },
-    [persistManualRows],
+    [forgetSessionTodo, persistManualRows],
   );
 
   useEffect(() => {
@@ -5040,13 +4902,11 @@ export function MyListSheet({
 
   const handleManualCompletionToggle = useCallback(
     async (
-      rowId: string,
+      row: MyListManualRow,
       checked: boolean,
       sourceRect: CreatorXpBurstRect | null = null,
     ) => {
-      const row = manualRows.find((candidate) => candidate.id === rowId);
-      if (!row) return;
-
+      const rowId = row.id;
       const previousDone = row.done;
       const previousCompletedAt = row.completedAt;
       const completedAt = checked ? new Date().toISOString() : null;
@@ -5055,6 +4915,19 @@ export function MyListSheet({
         done: boolean,
         nextCompletedAt: string | null,
       ) => {
+        const rowKey = `manual:${rowId}` as const;
+        setSessionTodoRows((currentRows) => {
+          const entry = currentRows.get(rowKey);
+          if (!entry) return currentRows;
+
+          return new Map(currentRows).set(rowKey, {
+            ...entry,
+            visibleRow: {
+              rowType: "manual",
+              row: { ...row, done, completedAt: nextCompletedAt },
+            },
+          });
+        });
         setManualRows((currentRows) => {
           const nextRows = currentRows.map((candidate) =>
             candidate.id === rowId
@@ -5140,7 +5013,6 @@ export function MyListSheet({
     },
     [
       defaultPriority.id,
-      manualRows,
       onToggleManualTodoCompletion,
       userId,
     ],
@@ -5211,6 +5083,9 @@ export function MyListSheet({
       }
 
       if (rowType === "pinnedSource" && pinnedSourceRow) {
+        forgetSessionTodo(
+          buildPinnedSourceRowKey(pinnedSourceRow.sourceType, rowId),
+        );
         setPendingDeleteRowId(null);
         setPinnedSourceCompletions((currentCompletions) => {
           const completionKey = `${pinnedSourceRow.sourceType}:${rowId}`;
@@ -5253,6 +5128,7 @@ export function MyListSheet({
             await nextPersistence;
           }
 
+          forgetSessionTodo(`manual:${rowId}`);
           setManualRows((currentRows) => {
             const nextRows = currentRows.filter((row) => row.id !== rowId);
             writeStoredMyListManualRows(nextRows, defaultPriority.id);
@@ -5295,6 +5171,7 @@ export function MyListSheet({
       try {
         const removed = await onRemoveTask?.(rowId);
         if (removed) {
+          forgetSessionTodo(`task:${rowId}`);
           setActiveSkillPickerRowKey((currentRowKey) =>
             currentRowKey === `task:${rowId}` ? null : currentRowKey,
           );
@@ -5329,6 +5206,7 @@ export function MyListSheet({
       defaultPriority.id,
       deletingManualRowIds,
       deletingTaskRowIds,
+      forgetSessionTodo,
       onRemovePinnedSource,
       onRemoveTask,
       pendingDeleteRowId,
@@ -6267,10 +6145,14 @@ export function MyListSheet({
   }, [clearKeyboardSession, isDesktopRail, open]);
 
   useEffect(() => {
-    if (completedTodoCount === 0) {
+    if (!open || completedTodoCount === 0) {
       setAreCompletedTodosVisible(false);
     }
-  }, [completedTodoCount]);
+  }, [completedTodoCount, open]);
+
+  useEffect(() => {
+    if (!open) setSessionTodoRows(new Map());
+  }, [open]);
 
   useEffect(() => {
     setTaskOverrides((currentOverrides) => {
@@ -6294,50 +6176,6 @@ export function MyListSheet({
       return changed ? nextOverrides : currentOverrides;
     });
   }, [pendingTaskIds, tasks]);
-
-  useEffect(() => {
-    Object.keys(completionExitRows).forEach((rowKey) => {
-      const typedRowKey = rowKey as MyListSortableTodoRowKey;
-      const exitState = completionExitRows[typedRowKey];
-      if (!exitState) return;
-
-      if (typedRowKey.startsWith("task:")) {
-        const taskId = typedRowKey.slice("task:".length);
-        if (pendingTaskIds.has(taskId)) return;
-
-        const task = tasks.find((item) => item.id === taskId);
-        const override = taskOverrides[taskId];
-        const hasCompletionOverride = Boolean(
-          override && "completedAt" in override,
-        );
-        const isDone = hasCompletionOverride
-          ? Boolean(override?.completedAt)
-          : task?.stage?.toString().toUpperCase() === "PERFECT";
-
-        if (!isDone) {
-          cancelCompletionExit(typedRowKey);
-        }
-        return;
-      }
-
-      if (typedRowKey.startsWith("pinnedSource:")) {
-        const pinnedSourceParts = readPinnedSourceRowKeyParts(typedRowKey);
-        if (!pinnedSourceParts) return;
-
-        const completionKey = `${pinnedSourceParts.sourceType}:${pinnedSourceParts.sourceId}`;
-        if (!pinnedSourceCompletions[completionKey]) {
-          cancelCompletionExit(typedRowKey);
-        }
-      }
-    });
-  }, [
-    cancelCompletionExit,
-    completionExitRows,
-    pendingTaskIds,
-    pinnedSourceCompletions,
-    taskOverrides,
-    tasks,
-  ]);
 
   useEffect(() => {
     if (!canStartTodoRowLongPress) {
@@ -6679,9 +6517,11 @@ export function MyListSheet({
                   }
                   setIsListSelectorOpen(true);
                 }}
-                className="inline-flex h-7 max-w-full items-center gap-1 rounded-full border border-white/[0.09] bg-[#171719] px-3 text-[0.72rem] font-semibold tracking-[0.04em] text-white/90 outline-none transition hover:bg-[#222225] focus-visible:ring-2 focus-visible:ring-white/25"
+                className="group/list-selector inline-flex h-7 max-w-full items-center gap-1 px-[calc(0.75rem+1px)] text-[0.72rem] font-semibold tracking-[0.04em] text-white/90 outline-none"
               >
-                <span className="max-w-[10rem] truncate">{selectedListName}</span>
+                <span className="max-w-[10rem] truncate group-focus-visible/list-selector:underline group-focus-visible/list-selector:decoration-2">
+                  {selectedListName}
+                </span>
                 <ChevronDown className="h-3 w-3 shrink-0 text-white/55" aria-hidden="true" />
               </button>
             ) : "MATRIX"}
@@ -7455,25 +7295,18 @@ export function MyListSheet({
                                   if (visibleRow.rowType === "task") {
                                     const task = visibleRow.task;
                                     const rowKey = `task:${task.id}` as const;
-                                    const completionExitState =
-                                      completionExitRows[rowKey];
                                     const taskCompletionOverride =
                                       taskOverrides[task.id];
                                     const hasTaskCompletionOverride = Boolean(
                                       taskCompletionOverride &&
                                       "completedAt" in taskCompletionOverride,
                                     );
-                                    const done =
-                                      Boolean(
-                                        completionExitState?.completedAt,
-                                      ) ||
-                                      (hasTaskCompletionOverride
-                                        ? Boolean(
-                                            taskCompletionOverride?.completedAt,
-                                          )
-                                        : task.stage
-                                            ?.toString()
-                                            .toUpperCase() === "PERFECT");
+                                    const done = hasTaskCompletionOverride
+                                      ? Boolean(
+                                          taskCompletionOverride?.completedAt,
+                                        )
+                                      : task.stage?.toString().toUpperCase() ===
+                                        "PERFECT";
                                     const pending = pendingTaskIds.has(task.id);
                                     const taskSkill =
                                       resolveTaskSkillMetadata(task);
@@ -7623,10 +7456,7 @@ export function MyListSheet({
                                             id={checkboxId}
                                             type="checkbox"
                                             checked={done}
-                                            disabled={
-                                              pending ||
-                                              Boolean(completionExitState)
-                                            }
+                                            disabled={pending}
                                             onChange={(event) => {
                                               setPendingDeleteRowId(null);
                                               const checked =
@@ -7654,14 +7484,8 @@ export function MyListSheet({
                                                 }),
                                               );
 
-                                              if (completedAt) {
-                                                beginCompletionExit(
-                                                  rowKey,
-                                                  completedAt,
-                                                  visibleRow,
-                                                );
-                                              } else {
-                                                cancelCompletionExit(rowKey);
+                                              if (checked) {
+                                                keepTodoInSession(visibleRow);
                                               }
 
                                               const sourceElement =
@@ -7700,9 +7524,6 @@ export function MyListSheet({
                                                         },
                                                       }),
                                                     );
-                                                    cancelCompletionExit(
-                                                      rowKey,
-                                                    );
                                                   }
                                                 })
                                                 .catch((error) => {
@@ -7722,7 +7543,6 @@ export function MyListSheet({
                                                       },
                                                     }),
                                                   );
-                                                  cancelCompletionExit(rowKey);
                                                 });
                                             }}
                                             tabIndex={open ? 0 : -1}
@@ -7970,10 +7790,7 @@ export function MyListSheet({
                                       row.sourceType,
                                       row.id,
                                     );
-                                    const completionExitState =
-                                      completionExitRows[rowKey];
                                     const completedAt =
-                                      completionExitState?.completedAt ??
                                       pinnedSourceCompletions[completionKey] ??
                                       null;
                                     const done = Boolean(completedAt);
@@ -8053,9 +7870,6 @@ export function MyListSheet({
                                             id={checkboxId}
                                             type="checkbox"
                                             checked={done}
-                                            disabled={Boolean(
-                                              completionExitState,
-                                            )}
                                             onChange={(event) => {
                                               const nextCompletedAt = event
                                                 .target.checked
@@ -8074,13 +7888,7 @@ export function MyListSheet({
                                                 }),
                                               );
                                               if (nextCompletedAt) {
-                                                beginCompletionExit(
-                                                  rowKey,
-                                                  nextCompletedAt,
-                                                  visibleRow,
-                                                );
-                                              } else {
-                                                cancelCompletionExit(rowKey);
+                                                keepTodoInSession(visibleRow);
                                               }
                                               void Promise.resolve(
                                                 onTogglePinnedSourceCompletion?.(
@@ -8098,7 +7906,6 @@ export function MyListSheet({
                                                         previousCompletedAt,
                                                     }),
                                                   );
-                                                  cancelCompletionExit(rowKey);
                                                 })
                                                 .catch((error) => {
                                                   console.error(
@@ -8112,7 +7919,6 @@ export function MyListSheet({
                                                         previousCompletedAt,
                                                     }),
                                                   );
-                                                  cancelCompletionExit(rowKey);
                                                 });
                                             }}
                                             tabIndex={open ? 0 : -1}
@@ -8388,12 +8194,16 @@ export function MyListSheet({
                                           id={`my-list-${row.id}`}
                                           type="checkbox"
                                           checked={row.done}
-                                          onChange={(event) =>
-                                            handleManualCompletionToggle(
-                                              row.id,
-                                              event.target.checked,
-                                            )
-                                          }
+                                          onChange={(event) => {
+                                            const checked = event.target.checked;
+                                            if (checked) {
+                                              keepTodoInSession(visibleRow);
+                                            }
+                                            void handleManualCompletionToggle(
+                                              row,
+                                              checked,
+                                            );
+                                          }}
                                           tabIndex={open ? 0 : -1}
                                           className="peer sr-only"
                                         />
@@ -8764,11 +8574,6 @@ export function MyListSheet({
                                     rowType={visibleRow.rowType}
                                     reorderGroup={manualReorderGroup}
                                     disabled={!open || activeView !== "list"}
-                                    completionExitPhase={
-                                      completionExitRows[sortableRowKey]
-                                        ?.phase ?? null
-                                    }
-                                    prefersReducedMotion={prefersReducedMotion}
                                   >
                                     {({
                                       attributes,
