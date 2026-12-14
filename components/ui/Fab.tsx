@@ -4058,8 +4058,6 @@ const NEXUS_TIMELINE_RESTING_CARD_SHADOW =
   "0 0 0 1px rgba(255, 255, 255, 0.035), 0 10px 24px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08)";
 const NEXUS_TIMELINE_DARK_EVENT_BACKGROUND =
   "radial-gradient(circle at 0% 0%, rgba(120, 126, 138, 0.28), transparent 58%), linear-gradient(140deg, rgb(8, 8, 10) 0%, rgb(22, 22, 26) 42%, rgb(34, 35, 42) 100%)";
-const NEXUS_TIMELINE_NEUTRAL_EVENT_BACKGROUND =
-  "linear-gradient(135deg, rgb(46, 46, 52) 0%, rgb(58, 58, 66) 45%, rgb(82, 82, 92) 100%)";
 const NEXUS_TIMELINE_CHORE_EVENT_BACKGROUND =
   "radial-gradient(circle at 10% -25%, rgba(248, 113, 113, 0.34), transparent 58%), linear-gradient(135deg, rgb(127, 29, 29) 0%, rgb(185, 28, 28) 48%, rgb(168, 34, 43) 100%)";
 const NEXUS_TIMELINE_RELAXER_EVENT_BACKGROUND =
@@ -4399,21 +4397,12 @@ const getNexusResultScheduleTheme = (
   }
 
   const sourceType = getNexusResultScheduleSourceType(result);
-  if (sourceType === "PROJECT") {
+  if (sourceType === "PROJECT" || sourceType === "TASK") {
     return {
       background: NEXUS_TIMELINE_DARK_EVENT_BACKGROUND,
       borderColor: NEXUS_TIMELINE_DEFAULT_BORDER_COLOR,
       boxShadow: NEXUS_TIMELINE_RESTING_CARD_SHADOW,
       outline: NEXUS_TIMELINE_DEFAULT_OUTLINE,
-      outlineOffset: "-1px",
-    };
-  }
-  if (sourceType === "TASK") {
-    return {
-      background: NEXUS_TIMELINE_NEUTRAL_EVENT_BACKGROUND,
-      borderColor: "rgba(255, 255, 255, 0.08)",
-      boxShadow: NEXUS_TIMELINE_RESTING_CARD_SHADOW,
-      outline: "1px solid var(--event-border)",
       outlineOffset: "-1px",
     };
   }
@@ -11972,7 +11961,8 @@ export function Fab({
       const searchKey = buildSearchCacheKey();
       const response = await fetch(buildSearchUrl(cursor), { signal });
       if (!response.ok) {
-        throw new Error(`Request failed: ${response.status}`);
+        const errorBody = await response.text();
+        throw new Error(`Request failed: ${response.status} — ${errorBody}`);
       }
       const payload = (await response.json()) as {
         results?: FabSearchResult[];

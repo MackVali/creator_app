@@ -3,7 +3,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { MonumentCreationForm } from "@/components/monuments/MonumentCreationForm";
 import { PaywallModal } from "@/components/billing/PaywallModal";
@@ -54,41 +53,29 @@ export function AddMonumentDialog({
         {trigger ? <Dialog.Trigger asChild>{trigger}</Dialog.Trigger> : null}
 
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[210] bg-black/75 backdrop-blur-xl" />
+          <Dialog.Overlay className="fixed inset-0 z-[210] bg-black/75 backdrop-blur-sm" />
 
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-[220] max-h-[calc(100dvh-24px)] w-[calc(100vw-24px)] max-w-[460px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[28px] border border-white/12 bg-[linear-gradient(160deg,rgba(32,33,36,0.96)_0%,rgba(9,10,13,0.98)_46%,rgba(3,4,7,1)_100%)] text-white shadow-[0_34px_90px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.11),inset_0_-28px_70px_rgba(0,0,0,0.46)] backdrop-blur-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35">
-            <div className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-white/50 to-transparent" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-[220] max-h-[calc(100dvh-24px)] w-[calc(100vw-24px)] max-w-[460px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#191919] text-white shadow-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35">
 
-            <header className="flex items-start justify-between gap-2.5 border-b border-white/10 px-4 py-4 sm:gap-4 sm:px-5">
+            <header className="flex items-center justify-between px-4 pt-3 pb-1">
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-white/45">
                   Monument
                 </p>
 
-                <Dialog.Title className="mt-1 text-[1.35rem] font-semibold leading-tight tracking-normal text-white">
+                <Dialog.Title className="sr-only">
                   Create a monument
                 </Dialog.Title>
 
-                <Dialog.Description className="mt-1 text-xs leading-5 text-white/60">
-                  Pillar of life, where your skills take form in action.
-                </Dialog.Description>
+                <Dialog.Description className="sr-only">Create a monument.</Dialog.Description>
               </div>
-
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.045] text-white/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/35"
-                  aria-label="Close create monument modal"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </Dialog.Close>
             </header>
 
-            <div className="max-h-[calc(100dvh-150px)] overflow-y-auto px-4 py-4 sm:px-5">
+            <div className="max-h-[calc(100dvh-150px)] overflow-y-auto px-4 pt-2 pb-4">
               <ProtectedRoute>
                 <MonumentCreationForm
                   onCreate={handleCreate}
+                  onCancel={() => setOpen(false)}
                   onLimitReached={handleLimitReached}
                   variant="dialog"
                   defaultAreaId={defaultAreaId}
