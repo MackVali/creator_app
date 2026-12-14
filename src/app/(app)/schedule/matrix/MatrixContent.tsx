@@ -8203,7 +8203,9 @@ export function MatrixContent({
     ) => {
       const event = findMatrixEvent(instanceId);
       if (event?.inferredMeal) {
-        void hapticWarningPattern();
+        if (nextStatus === "completed" && !event.inferredMeal.completed) {
+          openMealNutritionLog(event);
+        }
         return false;
       }
       if (
@@ -8223,7 +8225,7 @@ export function MatrixContent({
       }
       return commitScheduledEventCompletion(instanceId, nextStatus, options);
     },
-    [commitScheduledEventCompletion, findMatrixEvent]
+    [commitScheduledEventCompletion, findMatrixEvent, openMealNutritionLog]
   );
 
   useEffect(() => {
@@ -9954,42 +9956,86 @@ export function MatrixContent({
                 <div ref={dashboardCarouselRef} key={slide.title} className="flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain scroll-smooth pb-1 [scrollbar-width:none] [scrollbar-color:transparent_transparent] [&::-webkit-scrollbar]:h-0 [&::-webkit-scrollbar]:hidden" onScroll={(event) => { const rail = event.currentTarget; const step = rail.firstElementChild?.getBoundingClientRect().width ?? rail.clientWidth; if (step) setDashboardGroupIndexes((current) => ({ ...current, [slide.title]: Math.max(0, Math.min(slide.groups.length - 1, Math.round(rail.scrollLeft / (step + 8)))) })); }}>
                 {slide.groups.map((group, index) => {
                   const dashboardItems = [
-                    ...group.scheduledItems.map((event) => ({
-                      key: event.instance.id,
-                      title: event.title,
-                      glyph: event.glyph || group.emoji || "•",
-                      completed: isMatrixEventCompleted(event),
-                      onToggle: (source: MatrixXpSourceCapture) => handleCompleteScheduledEvent(
-                        event.instance.id,
-                        isMatrixEventCompleted(event) ? "scheduled" : "completed",
-                        {
-                          xpSourceRect: source.rect,
-                          xpSourceOrigin: source.origin,
-                        }
-                      ),
-                      time: (() => {
-                        const start = Date.parse(event.instance.start_utc ?? event.instance.scheduled_at);
-                        return Number.isFinite(start)
-                          ? new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone }).format(start)
-                          : null;
-                      })(),
-                    })),
-                    ...group.unscheduledDueItems.map((item) => ({
-                      key: `${item.kind}:${item.id}`,
-                      title: item.name,
-                      glyph: item.kind === "habit" ? item.habit.glyph : item.routine.glyph,
-                      completed: isMatrixDueItemCompleted(item),
-                      onToggle: (source: MatrixXpSourceCapture) => {
-                        if (item.kind === "habit") {
-                          return handleCompleteDueHabit(item.habit.id, isMatrixDueHabitCompleted(item.habit), source);
-                        }
-                        const targetHabit = item.routine.habits.find((habit) => !habit.completed);
-                        return targetHabit
-                          ? handleCompleteDueHabit(targetHabit.id, Boolean(targetHabit.completed), source)
-                          : false;
-                      },
-                      time: null,
-                    })),
+                    ...group.scheduledItems.map((event) => {
+                      const completed = isMatrixEventCompleted(event);
+
+                      const routineHabit = event.routine
+                        ? completed
+                          ? [...event.routine.habits].reverse().find(
+                              (habit) => habit.completed && habit.sourceInstance
+                            )
+                          : event.routine.habits.find(
+                              (habit) => !habit.completed && habit.sourceInstance
+                            )
+                        : null;
+
+                      const projectTask = event.projectTasks.length
+                        ? completed
+                          ? [...event.projectTasks].reverse().find((task) => task.completed)
+                          : event.projectTasks.find((task) => !task.completed)
+                        : null;
+
+                      const targetId = event.routine
+                        ? routineHabit?.sourceInstance?.id
+                        : event.projectTasks.length
+                          ? projectTask?.sourceInstance.id
+                          : event.instance.id;
+
+                      return {
+                        key: event.instance.id,
+                        title: event.title,
+                        glyph: event.glyph || group.emoji || "•",
+                        completed,
+                        disabled:
+                          !targetId ||
+                          completingScheduledEventIds.has(targetId) ||
+                          Boolean(event.inferredMeal?.completed),
+                        onToggle: (source: MatrixXpSourceCapture) => {
+                          if (!targetId) return false;
+
+                          return handleCompleteScheduledEvent(
+                            targetId,
+                            completed ? "scheduled" : "completed",
+                            {
+                              xpSourceRect: source.rect,
+                              xpSourceOrigin: source.origin,
+                              hapticOnComplete: true,
+                            }
+                          );
+                        },
+                        time: (() => {
+                          const start = Date.parse(event.instance.start_utc ?? event.instance.scheduled_at);
+                          return Number.isFinite(start)
+                            ? new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone }).format(start)
+                            : null;
+                        })(),
+                      };
+                    }),
+                    ...group.unscheduledDueItems.map((item) => {
+                      const completed = isMatrixDueItemCompleted(item);
+                      const targetHabit = item.kind === "habit"
+                        ? item.habit
+                        : completed
+                          ? [...item.routine.habits].reverse().find((habit) => habit.completed)?.sourceHabit
+                          : item.routine.habits.find((habit) => !habit.completed)?.sourceHabit;
+
+                      return {
+                        key: `${item.kind}:${item.id}`,
+                        title: item.name,
+                        glyph: item.kind === "habit" ? item.habit.glyph : item.routine.glyph,
+                        completed,
+                        disabled: !targetHabit || completingDueHabitIds.has(targetHabit.id),
+                        onToggle: (source: MatrixXpSourceCapture) => {
+                          if (!targetHabit) return false;
+                          return handleCompleteDueHabit(
+                            targetHabit.id,
+                            completed,
+                            source
+                          );
+                        },
+                        time: null,
+                      };
+                    }),
                   ].slice(0, 6);
                   const totalItemCount = group.scheduledItems.length + group.unscheduledDueItems.length;
                   return <div id={`matrix-dashboard-${slide.title}-${index}`} key={group.key} className="w-full shrink-0 snap-start px-0.5">
@@ -10004,6 +10050,7 @@ export function MatrixContent({
                         title={item.title}
                         glyph={item.glyph}
                         completed={item.completed}
+                        disabled={item.disabled}
                         density="default"
                         meta={item.time}
                         onToggle={item.onToggle}

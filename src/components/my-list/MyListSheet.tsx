@@ -6907,8 +6907,10 @@ export function MyListSheet({
                                     </span>
                                     <span
                                       className={clsx(
-                                        "min-w-0 flex-1 truncate text-[0.74rem] text-white/68",
-                                        done && "text-white/38 line-through",
+                                        "min-w-0 flex-1 truncate text-[0.74rem]",
+                                        done
+                                          ? "text-white/35 line-through"
+                                          : "text-white/68",
                                       )}
                                     >
                                       {descendant.title}
@@ -7658,9 +7660,10 @@ export function MyListSheet({
                                           aria-label={manualRowInputAriaLabel}
                                           tabIndex={open ? 0 : -1}
                                           className={clsx(
-                                            "min-w-0 flex-1 select-text bg-transparent p-0 leading-snug text-white/84 outline-none placeholder:text-white/30 [-webkit-touch-callout:default] [-webkit-user-select:text] [user-select:text]",
-                                            done &&
-                                              "text-white/42 line-through",
+                                            "min-w-0 flex-1 select-text bg-transparent p-0 leading-snug outline-none placeholder:text-white/30 [-webkit-touch-callout:default] [-webkit-user-select:text] [user-select:text]",
+                                            done
+                                              ? "text-white/35 line-through"
+                                              : "text-white/84",
                                           )}
                                         />
                                         <div
@@ -7962,9 +7965,10 @@ export function MyListSheet({
                                         </span>
                                         <span
                                           className={clsx(
-                                            "min-w-0 flex-1 truncate leading-snug text-white/84",
-                                            done &&
-                                              "text-white/42 line-through",
+                                            "min-w-0 flex-1 truncate leading-snug",
+                                            done
+                                              ? "text-white/35 line-through"
+                                              : "text-white/84",
                                           )}
                                         >
                                           {title}
@@ -8328,9 +8332,10 @@ export function MyListSheet({
                                               aria-label="Edit to-do text"
                                               tabIndex={open ? 0 : -1}
                                               className={clsx(
-                                                "min-w-0 flex-1 select-none truncate leading-snug text-white/84 outline-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] [-webkit-user-select:none] [touch-action:pan-y] [user-select:none]",
-                                                row.done &&
-                                                  "text-white/42 line-through",
+                                                "min-w-0 flex-1 select-none truncate leading-snug outline-none [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] [-webkit-user-select:none] [touch-action:pan-y] [user-select:none]",
+                                                row.done
+                                                  ? "text-white/35 line-through"
+                                                  : "text-white/84",
                                               )}
                                               style={
                                                 MY_LIST_MANUAL_UPGRADE_NO_SELECT_STYLE
@@ -8404,9 +8409,10 @@ export function MyListSheet({
                                             aria-label={manualRowInputAriaLabel}
                                             tabIndex={open ? 0 : -1}
                                             className={clsx(
-                                              "min-w-0 flex-1 select-none bg-transparent p-0 leading-snug text-white/84 outline-none placeholder:text-white/30 [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] [-webkit-user-select:none] [touch-action:pan-y] [user-select:none]",
-                                              row.done &&
-                                                "text-white/42 line-through",
+                                              "min-w-0 flex-1 select-none bg-transparent p-0 leading-snug outline-none placeholder:text-white/30 [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] [-webkit-user-select:none] [touch-action:pan-y] [user-select:none]",
+                                              row.done
+                                                ? "text-white/35 line-through"
+                                                : "text-white/84",
                                             )}
                                             style={
                                               MY_LIST_MANUAL_UPGRADE_NO_SELECT_STYLE
