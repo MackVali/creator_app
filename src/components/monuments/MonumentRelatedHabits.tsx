@@ -19,6 +19,7 @@ import FlameEmber from "@/components/FlameEmber";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MemoCompletionDialog } from "@/components/schedule/MemoCompletionDialog";
 import { useFabCreation } from "@/components/ui/FabCreationContext";
+import { DETAIL_ROW_EMOJI_CLASS } from "@/components/ui/detail-row-styles";
 import { useToastHelpers } from "@/components/ui/toast";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useProfileContext } from "@/components/ProfileProvider";
@@ -2552,7 +2553,7 @@ export function MonumentRelatedHabits({
                               </button>
                               {habit.skillIcon ? (
                                 <div
-                                  className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[14px] leading-none opacity-65 grayscale"
+                                  className={DETAIL_ROW_EMOJI_CLASS}
                                   aria-hidden="true"
                                 >
                                   {habit.skillIcon}

@@ -27,10 +27,12 @@ import {
   MessageSquareText,
   Music,
   PencilLine,
+  Palette,
   Plus,
   PiggyBank,
   Receipt,
   Repeat2,
+  Trash2,
   Tag,
   ShoppingCart,
   Smartphone,
@@ -269,6 +271,7 @@ type MoneySelectBuilder<T> = PromiseLike<MoneyQueryResult<T[]>> & {
     options: { ascending: boolean }
   ) => MoneySelectBuilder<T>;
   limit: (count: number) => MoneySelectBuilder<T>;
+  range: (from: number, to: number) => MoneySelectBuilder<T>;
 };
 
 type MoneyAccountsMutationBuilder = PromiseLike<MoneyQueryResult<null>> & {
@@ -917,7 +920,13 @@ async function fetchRecentMoneyTransactions({
   if (!client) throw new Error("Supabase is not configured.");
 
   const db = getMoneyDb(client);
-  const { data, error } = await db
+  const rows: MoneyTransactionRow[] = [];
+  const pageSize = 200;
+
+  for (let offset = 0; ; offset += pageSize) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+    const { data, error } = await db
     .from("money_transactions")
     .select(
       "id,user_id,account_id,category_id,transaction_type,direction,amount_minor,currency_code,transaction_date,description,note,status,source,created_at,reconciled_to_transaction_id,excluded_from_analytics"
@@ -926,13 +935,18 @@ async function fetchRecentMoneyTransactions({
     .eq("status", "posted")
     .order("transaction_date", { ascending: false })
     .order("created_at", { ascending: false })
-    .limit(12);
+    .order("id", { ascending: false })
+    .range(offset, offset + pageSize - 1);
 
   if (error) {
     throw new Error(error.message || "Unable to load Money transactions.");
   }
 
-  return (data ?? []).filter((transaction) => transaction.user_id === userId);
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < pageSize) break;
+  }
+
+  return rows.filter((transaction) => transaction.user_id === userId);
 }
 
 async function fetchMoneyBalanceHistoryTransactions({
@@ -1289,16 +1303,10 @@ function getDefaultRecurringItemFormState(): RecurringItemFormState {
   };
 }
 
-function getDefaultBudgetFormState(
-  expenseCategories: MoneyCategoryRow[],
-  budgetedCategoryIds: Set<string>
-): BudgetFormState {
-  const categoryId =
-    expenseCategories.find((category) => !budgetedCategoryIds.has(category.id))
-      ?.id ?? "";
+function getDefaultBudgetFormState(): BudgetFormState {
   return {
-    categoryMode: categoryId ? "existing" : "create",
-    categoryId,
+    categoryMode: "create",
+    categoryId: "",
     categoryName: "",
     categoryColorKey: DEFAULT_MONEY_CATEGORY_COLOR_KEY,
     limit: "",
@@ -1325,44 +1333,75 @@ function MoneyCategoryColorPicker({
   value: MoneyCategoryColorKey;
   onChange: (value: MoneyCategoryColorKey) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const colors = (Object.keys(MONEY_CATEGORY_COLORS) as MoneyCategoryColorKey[])
+    .filter((key) => key !== "gray");
+
+  function selectColor(key: MoneyCategoryColorKey) {
+    onChange(key);
+    setOpen(false);
+  }
+
   return (
-    <fieldset className="border-b border-white/[0.065] py-3">
-      <legend className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">
-        Color
-      </legend>
-      <div className="grid grid-cols-6 gap-2" aria-label="Category color">
-        {(Object.keys(MONEY_CATEGORY_COLORS) as MoneyCategoryColorKey[]).map(
-          (colorKey) => {
-            const option = MONEY_CATEGORY_COLORS[colorKey];
-            const selected = value === colorKey;
-            return (
-              <button
-                key={colorKey}
-                type="button"
-                onClick={() => onChange(colorKey)}
-                aria-label={`${option.label} category color`}
-                aria-pressed={selected}
-                className={cn(
-                  "flex h-11 w-full items-center justify-center rounded-xl border bg-white/[0.025] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45",
-                  selected
-                    ? "border-white/70"
-                    : "border-white/[0.08] hover:border-white/25",
-                )}
-              >
-                <span
-                  className="flex h-6 w-6 items-center justify-center rounded-full"
-                  style={{ backgroundColor: option.color }}
-                >
-                  {selected ? (
-                    <Check className="h-3.5 w-3.5 text-black/75" strokeWidth={3} />
-                  ) : null}
-                </span>
-              </button>
-            );
-          },
-        )}
-      </div>
-    </fieldset>
+    <>
+      <button
+        type="button"
+        aria-label="Choose category color"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="relative flex h-9 w-9 items-center justify-center self-center text-white/38 transition hover:text-white/75"
+      >
+        <Palette className="h-[18px] w-[18px]" strokeWidth={1.6} />
+        <span
+          className="absolute bottom-1 right-1 h-2 w-2 rounded-full"
+          style={{ backgroundColor: MONEY_CATEGORY_COLORS[value].color }}
+        />
+      </button>
+
+      {open ? (
+        <div className="col-span-2 flex justify-center pb-3 pt-1">
+          <div
+            className="relative h-40 w-40"
+            role="group"
+            aria-label="Category color wheel"
+          >
+            {colors.map((key, index) => {
+              const angle = index * Math.PI * 2 / colors.length;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-label={MONEY_CATEGORY_COLORS[key].label}
+                  aria-pressed={value === key}
+                  onClick={() => selectColor(key)}
+                  className={cn(
+                    "absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full transition active:scale-90",
+                    value === key && "ring-2 ring-white/80 ring-offset-2 ring-offset-[#111111]"
+                  )}
+                  style={{
+                    left: 80 + Math.sin(angle) * 59,
+                    top: 80 - Math.cos(angle) * 59,
+                    backgroundColor: MONEY_CATEGORY_COLORS[key].color,
+                  }}
+                />
+              );
+            })}
+            <button
+              type="button"
+              aria-label="Gray"
+              aria-pressed={value === "gray"}
+              onClick={() => selectColor("gray")}
+              className="absolute left-1/2 top-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full"
+              style={{ backgroundColor: MONEY_CATEGORY_COLORS.gray.color }}
+            >
+              {value === "gray" ? (
+                <Check className="h-4 w-4 text-black/60" />
+              ) : null}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -1699,6 +1738,7 @@ function MoneyRecurringItemForm({
   error,
   onCancel,
   onSubmit,
+  onRemove,
 }: {
   mode: "add" | "edit";
   initialState: RecurringItemFormState;
@@ -1708,8 +1748,11 @@ function MoneyRecurringItemForm({
   error: string | null;
   onCancel: () => void;
   onSubmit: (state: RecurringItemFormState) => Promise<boolean>;
+  onRemove?: () => Promise<boolean>;
 }) {
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [form, setForm] = useState(() => initialState);
+  const [showMore, setShowMore] = useState(false);
   const [noteExpanded, setNoteExpanded] = useState(
     () => initialState.note.trim().length > 0,
   );
@@ -1768,6 +1811,18 @@ function MoneyRecurringItemForm({
             {mode === "add" ? "add FORECAST" : "edit FORECAST"}
           </h3>
         </div>
+        <div className="flex items-center justify-self-end gap-2">
+          {mode === "edit" && onRemove ? (
+            <button
+              type="button"
+              aria-label="Remove scheduled item"
+              disabled={isSaving}
+              onClick={() => setConfirmingRemove((open) => !open)}
+              className="flex h-6 w-6 items-center justify-center bg-transparent text-white/30 transition hover:text-white/65"
+            >
+              <Trash2 className="h-3 w-3" strokeWidth={1.6} />
+            </button>
+          ) : null}
         <button
           type="submit"
           disabled={isSaving}
@@ -1778,7 +1833,37 @@ function MoneyRecurringItemForm({
           ) : null}
           {isSaving ? "Saving" : "Save"}
         </button>
+        </div>
       </div>
+
+      {confirmingRemove && onRemove ? (
+        <div className="border-b border-white/[0.07] bg-[#151515] px-3 py-3">
+          <p className="text-xs font-medium text-white/75">
+            Delete this scheduled item?
+          </p>
+          <p className="mt-1 text-[11px] text-white/40">
+            Future repeats will stop. Past transactions are preserved.
+          </p>
+          <div className="mt-3 flex items-center justify-end gap-5">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => setConfirmingRemove(false)}
+              className="text-xs text-white/50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => void onRemove()}
+              className="text-xs font-semibold text-rose-400 disabled:opacity-40"
+            >
+              {isSaving ? "Deleting..." : "Delete"}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="px-3">
         <div className="border-b border-white/[0.065] py-2.5">
@@ -1913,6 +1998,25 @@ function MoneyRecurringItemForm({
           />
         </div>
 
+        {mode === "edit" ? (
+          <button
+            type="button"
+            aria-expanded={showMore}
+            onClick={() => setShowMore((open) => !open)}
+            className="flex w-full items-center justify-center gap-1.5 py-3 text-xs font-medium text-white/40 transition hover:text-white/75"
+          >
+            {showMore ? "Show less" : "Show more"}
+            <ChevronDown
+              className={cn(
+                "h-3 w-3 transition-transform duration-200",
+                showMore && "rotate-180"
+              )}
+            />
+          </button>
+        ) : null}
+
+        {mode === "add" || showMore ? (
+          <>
         <div className="flex min-h-12 items-center gap-3 border-b border-white/[0.065]">
           <WalletCards className="h-4 w-4 shrink-0 text-white/28" />
           <Label className="min-w-20 text-xs text-white/52">Account</Label>
@@ -2029,10 +2133,12 @@ function MoneyRecurringItemForm({
               }
               placeholder="Optional note"
               maxLength={500}
-              autoFocus
+              autoFocus={mode === "add"}
               className="min-h-16 resize-none rounded-lg border-white/[0.075] bg-white/[0.025] text-sm text-white placeholder:text-white/24 focus-visible:ring-white/10"
             />
           </div>
+        ) : null}
+          </>
         ) : null}
       </div>
 
@@ -2048,8 +2154,6 @@ function MoneyRecurringItemForm({
 function MoneyBudgetForm({
   mode,
   initialState,
-  expenseCategories,
-  budgetedCategoryIds,
   isSaving,
   error,
   onCancel,
@@ -2058,8 +2162,6 @@ function MoneyBudgetForm({
 }: {
   mode: "add" | "edit";
   initialState: BudgetFormState;
-  expenseCategories: MoneyCategoryRow[];
-  budgetedCategoryIds: Set<string>;
   isSaving: boolean;
   error: string | null;
   onCancel: () => void;
@@ -2071,14 +2173,11 @@ function MoneyBudgetForm({
   const categoryNameInputId = useId();
   const limitInputId = useId();
   const removeCategoryName = form.categoryName.trim() || "this category";
-  const availableCategories = useMemo(() => mode === "add"
-    ? expenseCategories.filter((category) => !budgetedCategoryIds.has(category.id))
-    : expenseCategories, [budgetedCategoryIds, expenseCategories, mode]);
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSaving) return;
     const saved = await onSubmit(form);
-    if (saved && mode === "add") setForm(getDefaultBudgetFormState(expenseCategories, budgetedCategoryIds));
+    if (saved && mode === "add") setForm(getDefaultBudgetFormState());
   }
   async function handleRemoveCategory() {
     if (!onRemoveCategory || isSaving) return;
@@ -2087,15 +2186,11 @@ function MoneyBudgetForm({
   return (
     <form onSubmit={(event) => void handleSubmit(event)} className="overflow-hidden border-y border-white/[0.075] bg-black/25 sm:rounded-2xl sm:border">
       <div className="flex h-12 items-center justify-between border-b border-white/[0.065] px-3">
-        <div className="flex items-center gap-2"><button type="button" onClick={onCancel} disabled={isSaving} aria-label="Close budget editor" className="-ml-1 inline-flex h-8 w-8 items-center justify-center rounded-full text-white/48 hover:bg-white/[0.06]"><X className="h-4 w-4" /></button><h3 className="text-sm font-semibold text-white/86">{mode === "add" ? "Add Budget" : "Edit Budget"}</h3></div>
+        <div className="flex items-center gap-2"><button type="button" onClick={onCancel} disabled={isSaving} aria-label="Close budget editor" className="-ml-1 inline-flex h-8 w-8 items-center justify-center rounded-full text-white/48 hover:bg-white/[0.06]"><X className="h-4 w-4" /></button><h3 className="text-sm font-semibold text-white/86">{mode === "add" ? "Add Category" : "Edit Category"}</h3></div>
         <button type="submit" disabled={isSaving} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-white/76 disabled:opacity-50">{isSaving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : null}{isSaving ? "Saving" : "Save"}</button>
       </div>
       <div className="px-3">
-        {mode === "add" ? <>
-          {availableCategories.length > 0 ? <div className="grid grid-cols-2 gap-1 border-b border-white/[0.065] py-2"><button type="button" onClick={() => setForm((current) => ({ ...current, categoryMode: "existing", categoryId: current.categoryId || availableCategories[0]?.id || "" }))} className={cn("h-8 rounded-lg text-xs font-semibold", form.categoryMode === "existing" ? "bg-white text-black" : "text-white/48")}>Existing</button><button type="button" onClick={() => setForm((current) => ({ ...current, categoryMode: "create" }))} className={cn("h-8 rounded-lg text-xs font-semibold", form.categoryMode === "create" ? "bg-white text-black" : "text-white/48")}>Create category</button></div> : null}
-          {form.categoryMode === "existing" && availableCategories.length > 0 ? <div className="border-b border-white/[0.065] py-2"><Label className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">Category</Label><Select value={form.categoryId} onValueChange={(categoryId) => setForm((current) => ({ ...current, categoryId }))} placeholder="Choose category" triggerClassName="h-11 rounded-none border-0 bg-transparent px-0 text-lg font-semibold shadow-none focus:ring-0"><SelectContent>{availableCategories.map((category) => <SelectItem key={category.id} value={category.id}>{category.name?.trim() || "Untitled category"}</SelectItem>)}</SelectContent></Select></div> : <><div className="border-b border-white/[0.065] py-2"><Label htmlFor={categoryNameInputId} className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">Category name</Label><Input id={categoryNameInputId} value={form.categoryName} onChange={(event) => setForm((current) => ({ ...current, categoryName: event.target.value }))} placeholder="Food" maxLength={80} className="h-11 rounded-none border-0 bg-transparent px-0 text-xl font-semibold shadow-none focus-visible:ring-0" /></div><MoneyCategoryColorPicker value={form.categoryColorKey} onChange={(categoryColorKey) => setForm((current) => ({ ...current, categoryColorKey }))} /></>}
-        </> : null}
-        {mode === "edit" ? <><div className="border-b border-white/[0.065] py-2"><Label htmlFor={categoryNameInputId} className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">Category name</Label><Input id={categoryNameInputId} value={form.categoryName} onChange={(event) => setForm((current) => ({ ...current, categoryName: event.target.value }))} placeholder="Food" maxLength={80} className="h-11 rounded-none border-0 bg-transparent px-0 text-xl font-semibold shadow-none focus-visible:ring-0" /></div><MoneyCategoryColorPicker value={form.categoryColorKey} onChange={(categoryColorKey) => setForm((current) => ({ ...current, categoryColorKey }))} /></> : null}
+        <><div className="grid grid-cols-[minmax(0,1fr)_auto] items-center border-b border-white/[0.065] py-2"><div className="col-span-2"><Label htmlFor={categoryNameInputId} className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">Category name</Label></div><Input id={categoryNameInputId} value={form.categoryName} onChange={(event) => setForm((current) => ({ ...current, categoryName: event.target.value }))} placeholder="Food" maxLength={80} className="h-11 rounded-none border-0 bg-transparent px-0 text-xl font-semibold shadow-none focus-visible:ring-0" /><MoneyCategoryColorPicker value={form.categoryColorKey} onChange={(categoryColorKey) => setForm((current) => ({ ...current, categoryColorKey }))} /></div></>
         <div className="py-3"><Label htmlFor={limitInputId} className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">Monthly limit</Label><div className="flex items-center"><span className="font-mono text-xl text-white/38">$</span><Input id={limitInputId} inputMode="decimal" value={form.limit} onChange={(event) => setForm((current) => ({ ...current, limit: event.target.value }))} placeholder="400" className="h-12 rounded-none border-0 bg-transparent px-1 font-mono text-3xl font-semibold tabular-nums shadow-none focus-visible:ring-0" /></div></div>
         {mode === "edit" && onRemoveCategory ? (
           <div className="border-t border-white/[0.065] py-3">
@@ -3257,14 +3352,14 @@ export function MoneyAreaDashboard() {
   const [budgetSaving, setBudgetSaving] = useState(false);
   const [budgetError, setBudgetError] = useState<string | null>(null);
   const [accountsOpen, setAccountsOpen] = useState(false);
-  const [upcomingPanel, setUpcomingPanel] = useState<"upcoming" | "budget">("upcoming");
+  const [overviewExpanded, setOverviewExpanded] = useState(false);
   const [projectionHorizonDays, setProjectionHorizonDays] =
     useState<ProjectionHorizonDays>(30);
   const [dashboardRange, setDashboardRange] =
     useState<MoneyDashboardRange>("30D");
 
   useEffect(() => {
-    if (upcomingPanel !== "upcoming" || !recurringFormOpen) return;
+    if (!recurringFormOpen) return;
 
     const frame = requestAnimationFrame(() => {
       recurringAddFormRef.current?.scrollIntoView({
@@ -3274,14 +3369,8 @@ export function MoneyAreaDashboard() {
     });
 
     return () => cancelAnimationFrame(frame);
-  }, [upcomingPanel, recurringFormOpen]);
+  }, [recurringFormOpen]);
 
-  useEffect(() => {
-    if (upcomingPanel !== "upcoming") {
-      setIconPickerRecurringId(null);
-      setIconError(null);
-    }
-  }, [upcomingPanel]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3492,6 +3581,19 @@ export function MoneyAreaDashboard() {
     () => transactionsQuery.data ?? [],
     [transactionsQuery.data]
   );
+  const activityCutoff = addMonthsWithAnchorDay(
+    parseDateParts(todayDate)!,
+    -1
+  );
+
+  const currentActivity = recentTransactions.filter(
+    (transaction) => transaction.transaction_date >= activityCutoff
+  );
+
+  const olderActivity = recentTransactions.filter(
+    (transaction) => transaction.transaction_date < activityCutoff
+  );
+
   const recurringItems = useMemo(
     () => recurringItemsQuery.data ?? [],
     [recurringItemsQuery.data]
@@ -3622,10 +3724,6 @@ export function MoneyAreaDashboard() {
   const expenseCategoryIds = useMemo(
     () => new Set(expenseCategories.map((category) => category.id)),
     [expenseCategories]
-  );
-  const budgetedCategoryIds = useMemo(
-    () => new Set(budgets.map((budget) => budget.category_id)),
-    [budgets]
   );
   const summary = useMemo(() => {
     return accounts.reduce(
@@ -4262,6 +4360,40 @@ export function MoneyAreaDashboard() {
     [accounts, categories, invalidateRecurringItems, supabase, userId]
   );
 
+  const removeRecurringItem = useCallback(
+    async (itemId: string) => {
+      if (!supabase || !userId) return false;
+
+      setRecurringSaving(true);
+      setRecurringError(null);
+
+      try {
+        const result = await getMoneyDb(supabase)
+          .from("money_recurring_items")
+          .update({ is_active: false })
+          .eq("id", itemId)
+          .eq("user_id", userId);
+
+        if (result.error) {
+          throw new Error(result.error.message || "Unable to remove scheduled item.");
+        }
+
+        await invalidateRecurringItems();
+        setEditingRecurringId(null);
+        setIconPickerRecurringId(null);
+        return true;
+      } catch (error) {
+        setRecurringError(
+          error instanceof Error ? error.message : "Unable to remove scheduled item."
+        );
+        return false;
+      } finally {
+        setRecurringSaving(false);
+      }
+    },
+    [invalidateRecurringItems, supabase, userId]
+  );
+
   const saveRecurringIcon = useCallback(async (itemId: string, iconKey: MoneyRecurringIconKey) => {
     if (!supabase || !userId) {
       setIconError("Sign in before changing an icon.");
@@ -4576,7 +4708,17 @@ export function MoneyAreaDashboard() {
           className="overflow-hidden rounded-2xl border border-white/[0.075] bg-[linear-gradient(145deg,#070708_0%,#0a0a0b_60%,#101113_100%)]"
           aria-label="Money overview"
         >
-        <div className="px-4 pb-3.5 pt-4">
+        <div className="relative px-4 pb-3.5 pt-4">
+          <button
+            type="button"
+            aria-label="Toggle balance breakdown"
+            aria-expanded={overviewExpanded}
+            onClick={() => {
+              if (overviewExpanded) setAccountsOpen(false);
+              setOverviewExpanded(!overviewExpanded);
+            }}
+            className="absolute inset-0 z-10 w-full cursor-pointer rounded-xl bg-transparent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/20"
+          />
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <p className="text-[11px] font-semibold tracking-[-0.01em] text-white/64">
@@ -4595,7 +4737,7 @@ export function MoneyAreaDashboard() {
             </div>
 
             <div className="flex shrink-0 flex-col items-end gap-2">
-              <div className="relative">
+              <div className="relative z-20">
                 <select
                   aria-label="Money history range"
                   value={dashboardRange}
@@ -4644,7 +4786,8 @@ export function MoneyAreaDashboard() {
           </div>
         </div>
 
-        <dl className="grid grid-cols-3 border-t border-white/[0.06]">
+        {overviewExpanded ? (
+<dl className="grid grid-cols-3 border-t border-white/[0.06]">
           {[
             {
               label: "Cash",
@@ -4727,7 +4870,8 @@ export function MoneyAreaDashboard() {
             </button>
           ))}
         </dl>
-        {accountsOpen ? (
+        ) : null}
+        {overviewExpanded && accountsOpen ? (
           <div className="border-t border-white/[0.06]">
             <div className="flex justify-end px-3 py-2">
               <Button
@@ -4841,32 +4985,39 @@ export function MoneyAreaDashboard() {
           className="overflow-hidden rounded-2xl border border-white/[0.075] bg-[#090909]"
           aria-label="Upcoming and budget"
         >
-          <div
-            className="grid grid-cols-2 gap-1 border-b border-white/[0.06] p-1.5"
-            role="tablist"
-            aria-label="Upcoming panels"
-          >
-            {(["upcoming", "budget"] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                aria-selected={upcomingPanel === tab}
-                onClick={() => setUpcomingPanel(tab)}
-                className={cn(
-                  "h-8 rounded-lg text-xs font-semibold capitalize transition",
-                  upcomingPanel === tab
-                    ? "bg-white/[0.09] text-white/88"
-                    : "text-white/38"
-                )}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-
-          {upcomingPanel === "upcoming" ? (
-            <div>
+          <dl className="grid grid-cols-3 border-b border-white/[0.06]">
+              {[
+                ["Budgeted", budgetSummary.limit],
+                ["Spent", budgetSummary.spent],
+                ["Left", budgetSummary.remaining],
+              ].map(([label, value], index) => (
+                <div
+                  key={String(label)}
+                  className={cn(
+                    "min-w-0 px-2 py-2.5 text-center",
+                    index > 0 && "border-l border-white/[0.06]",
+                  )}
+                >
+                  <dt className="text-[9px] font-semibold uppercase tracking-[0.14em] text-white/32">
+                    {label}
+                  </dt>
+                  <dd
+                    className="mt-1 truncate text-sm font-semibold tabular-nums"
+                    style={{
+                      color:
+                        label === "Budgeted"
+                          ? MONEY_SEMANTIC_COLORS.allocated
+                          : label === "Spent" || Number(value) < 0
+                            ? MONEY_SEMANTIC_COLORS.negative
+                            : MONEY_SEMANTIC_COLORS.positive,
+                    }}
+                  >
+                    {formatMoneyFromMinor(Number(value))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          <div>
               <div className="flex items-center justify-between px-3 py-2.5">
                 <p className="text-xs font-semibold text-white/48">Upcoming</p>
                 <button
@@ -4966,6 +5117,7 @@ export function MoneyAreaDashboard() {
                         <div className="pt-2">
                           <MoneyRecurringItemForm
                             mode="edit"
+                            onRemove={() => removeRecurringItem(item.id)}
                             initialState={getEditRecurringItemFormState(item)}
                             accounts={accounts}
                             categories={categories}
@@ -4992,55 +5144,19 @@ export function MoneyAreaDashboard() {
             )}
 
             </div>
-          ) : (
-          <div>
+          <div className="border-t border-white/[0.065]">
+            <div>
             <div className="px-3 py-2.5">
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/38">
                 Monthly budget
               </p>
             </div>
-            <dl className="grid grid-cols-3 border-y border-white/[0.06]">
-              {[
-                ["Budgeted", budgetSummary.limit],
-                ["Spent", budgetSummary.spent],
-                ["Left", budgetSummary.remaining],
-              ].map(([label, value], index) => (
-                <div
-                  key={String(label)}
-                  className={cn(
-                    "min-w-0 px-2 py-2.5 text-center",
-                    index > 0 && "border-l border-white/[0.06]",
-                  )}
-                >
-                  <dt className="text-[9px] font-semibold uppercase tracking-[0.14em] text-white/32">
-                    {label}
-                  </dt>
-                  <dd
-                    className="mt-1 truncate text-sm font-semibold tabular-nums"
-                    style={{
-                      color:
-                        label === "Budgeted"
-                          ? MONEY_SEMANTIC_COLORS.allocated
-                          : label === "Spent" || Number(value) < 0
-                            ? MONEY_SEMANTIC_COLORS.negative
-                            : MONEY_SEMANTIC_COLORS.positive,
-                    }}
-                  >
-                    {formatMoneyFromMinor(Number(value))}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            
             {budgetFormOpen ? (
               <div className="border-b border-white/[0.06] p-3">
                 <MoneyBudgetForm
                   mode="add"
-                  initialState={getDefaultBudgetFormState(
-                    expenseCategories,
-                    budgetedCategoryIds,
-                  )}
-                  expenseCategories={expenseCategories}
-                  budgetedCategoryIds={budgetedCategoryIds}
+                  initialState={getDefaultBudgetFormState()}
                   isSaving={budgetSaving}
                   error={
                     budgetError ??
@@ -5088,8 +5204,6 @@ export function MoneyAreaDashboard() {
                             row.budget,
                             categoryById[row.budget.category_id],
                           )}
-                          expenseCategories={expenseCategories}
-                          budgetedCategoryIds={budgetedCategoryIds}
                           isSaving={budgetSaving}
                           error={budgetError}
                           onCancel={() => {
@@ -5125,16 +5239,13 @@ export function MoneyAreaDashboard() {
               + Add Category
             </button>
           </div>
-          )}
+          </div>
         </section>
 
         <section
           className="overflow-hidden rounded-2xl border border-white/[0.075] bg-[#090909]"
           aria-label="Forecast and activity"
         >
-          <div className="px-3 pt-3">
-            <p className="text-xs font-semibold text-white/48">Forecast</p>
-          </div>
           <div>
             {projectionError ? (
               <div className="px-3 py-4 text-xs text-red-100/76">
@@ -5241,7 +5352,8 @@ export function MoneyAreaDashboard() {
                 {transactionsError}
               </div>
             ) : recentTransactions.length ? (
-              recentTransactions.map((transaction) => (
+              <>
+                {currentActivity.map((transaction) => (
                 <TransactionRow
                   key={transaction.id}
                   transaction={transaction}
@@ -5254,7 +5366,32 @@ export function MoneyAreaDashboard() {
                       : null
                   }
                 />
-              ))
+              ))}
+
+                {olderActivity.length > 0 ? (
+                  <details className="group border-t border-white/[0.055]">
+                    <summary className="flex cursor-pointer list-none items-center justify-center gap-1.5 py-3 text-xs font-medium text-white/38 transition hover:text-white/70 [&::-webkit-details-marker]:hidden">
+                      <span className="group-open:hidden">Show more</span>
+                      <span className="hidden group-open:inline">Show less</span>
+                      <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
+                    </summary>
+                    {olderActivity.map((transaction) => (
+                <TransactionRow
+                  key={transaction.id}
+                  transaction={transaction}
+                  accountName={
+                    accountNameById[transaction.account_id] ?? "Unknown account"
+                  }
+                  categoryName={
+                    transaction.category_id
+                      ? (categoryNameById[transaction.category_id] ?? null)
+                      : null
+                  }
+                />
+              ))}
+                  </details>
+                ) : null}
+              </>
             ) : (
               <div className="px-3 py-5 text-xs text-white/42">
                 No activity yet. Add income or spending after it happens.

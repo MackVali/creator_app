@@ -39,6 +39,10 @@ import {
 } from "@/lib/queries/roadmaps";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import type { FabEditTarget } from "@/components/ui/Fab";
+import {
+  DETAIL_ROW_EMOJI_CLASS,
+  GOAL_LIBRARY_ROW_CLASS,
+} from "@/components/ui/detail-row-styles";
 import { useFabCreation } from "@/components/ui/FabCreationContext";
 import { normalizeGoalStatus } from "@/lib/goals/status";
 import { hapticErrorPattern } from "@/lib/haptics/creatorHaptics";
@@ -1570,12 +1574,12 @@ function CampaignCardImpl({
             handleToggle();
             onClick?.();
           }}
-          className="flex min-h-[48px] w-full items-center gap-1.5 px-2 py-0.5 text-left sm:min-h-[50px] sm:px-2"
+          className={GOAL_LIBRARY_ROW_CLASS}
           {...shellMotionProps}
         >
           <ProgressRing progress={campaignProgress} />
           <div
-            className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[14px] leading-none opacity-65 grayscale"
+            className={DETAIL_ROW_EMOJI_CLASS}
             aria-hidden="true"
           >
             {itemIcon}

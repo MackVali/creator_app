@@ -19,6 +19,8 @@ import type {
 import { MY_LIST_MANUAL_ITEM_CONSUMED_EVENT } from "../../src/lib/my-list/myListItemsStorage";
 import type { Todo } from "../../src/lib/todos/todosStorage";
 
+const loadMyListListsMock = vi.hoisted(() => vi.fn());
+
 const todoStorageMocks = vi.hoisted(() => ({
   createTodo: vi.fn(),
   loadTodos: vi.fn(),
@@ -39,6 +41,11 @@ vi.mock("@/lib/todos/todosStorage", () => ({
   setTodoCompleted: todoStorageMocks.setTodoCompleted,
   softDeleteTodo: todoStorageMocks.softDeleteTodo,
   updateTodo: todoStorageMocks.updateTodo,
+}));
+
+vi.mock("@/lib/my-list/myListListsStorage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/lib/my-list/myListListsStorage")>()),
+  loadMyListLists: loadMyListListsMock,
 }));
 
 
@@ -118,7 +125,7 @@ const manualTodo = (
 
 const renderSheet = async (options?: {
   tasks?: TaskLite[];
-  onOpenChange?: ReturnType<typeof vi.fn>;
+  onOpenChange?: (open: boolean) => void;
   onTogglePinnedSourceCompletion?: ReturnType<typeof vi.fn>;
   onToggleTask?: ReturnType<typeof vi.fn>;
   onToggleManualTodoCompletion?: ReturnType<typeof vi.fn>;
@@ -160,35 +167,39 @@ const renderSheet = async (options?: {
   const onToggleManualTodoCompletion =
     onToggleManualTodoCompletionMock as MyListSheetProps["onToggleManualTodoCompletion"];
 
-  await act(async () => {
-    root.render(
-      React.createElement(MyListSheet, {
-        open: true,
-        onOpenChange: options?.onOpenChange ?? vi.fn(),
-        userId: options && "userId" in options ? options.userId : "user-1",
-        tasks: options?.tasks ?? [],
-        pinnedSourceRows,
-        pinnedGoalRows,
-        monuments: [],
-        goalMonumentIdsById: {},
-        projectGoalIdsById: {},
-        skills: [],
-        skillCategories: [],
-        pendingTaskIds: new Set<string>(),
-        useFullExpandedHeight: false,
-        enableScheduleTimelineDrag: options?.enableScheduleTimelineDrag === true,
-        onTogglePinnedSourceCompletion,
-        onToggleTask,
-        onToggleManualTodoCompletion,
-        onTaskSkillSelect: vi.fn(),
-      })
-    );
-  });
+  let props: MyListSheetProps = {
+    open: true,
+    onOpenChange: options?.onOpenChange ?? vi.fn<(open: boolean) => void>(),
+    userId: options && "userId" in options ? options.userId : "user-1",
+    tasks: options?.tasks ?? [],
+    pinnedSourceRows,
+    pinnedGoalRows,
+    monuments: [],
+    goalMonumentIdsById: {},
+    projectGoalIdsById: {},
+    skills: [],
+    skillCategories: [],
+    pendingTaskIds: new Set<string>(),
+    useFullExpandedHeight: false,
+    enableScheduleTimelineDrag: options?.enableScheduleTimelineDrag === true,
+    onTogglePinnedSourceCompletion,
+    onToggleTask,
+    onToggleManualTodoCompletion,
+    onTaskSkillSelect: vi.fn(),
+  };
+  const rerender = async (updates: Partial<MyListSheetProps> = {}) => {
+    props = { ...props, ...updates };
+    await act(async () => {
+      root.render(React.createElement(MyListSheet, props));
+    });
+  };
+  await rerender();
 
   return {
     container,
     onTogglePinnedSourceCompletion: onTogglePinnedSourceCompletionMock,
     onToggleTask: onToggleTaskMock,
+    rerender,
     root,
   };
 };
@@ -382,6 +393,7 @@ const flushAsyncWork = async () => {
 };
 
 beforeEach(() => {
+  loadMyListListsMock.mockReset().mockResolvedValue([]);
   todoStorageMocks.createTodo.mockReset();
   todoStorageMocks.loadTodos.mockReset();
   todoStorageMocks.setTodoCompleted.mockReset();
@@ -605,6 +617,179 @@ describe("MyListSheet checkbox interactions", () => {
         (call) => (call[0] as MyListPinnedSourceRow).sourceType
       )
     ).toEqual(["PROJECT", "TASK", "HABIT"]);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("keeps completed tasks, pinned items, and manual rows in place until close", async () => {
+    vi.useFakeTimers();
+    const task = taskRow("task-keep-visible", "Task to Finish");
+    const nextTask = taskRow("task-following", "Unfinished Task");
+    const completedTask: TaskLite = { ...task, stage: "PERFECT" };
+    const titles = [
+      task.name,
+      "Anchored Manual",
+      nextTask.name,
+      "Standalone Project",
+      "Standalone Task",
+      "Standalone Habit",
+    ];
+    window.localStorage.setItem(
+      "creator:my-list:manual-rows",
+      JSON.stringify([
+        {
+          id: "manual-anchored",
+          text: "Anchored Manual",
+          insertAfterRowKey: `task:${task.id}`,
+        },
+      ]),
+    );
+    const { container, rerender, root } = await renderSheet({
+      tasks: [task, nextTask],
+      userId: null,
+    });
+    const rows = titles.map((title) => getTodoRowByText(container, title));
+    const checkboxes = [rows[0], rows[1], ...rows.slice(3)].map(
+      (row) => getCheckboxParts(row).input,
+    );
+    const getCompletedToggle = () =>
+      Array.from(container.querySelectorAll("button")).find(
+        (button) => /^(Show|Hide) completed$/.test(button.textContent?.trim() ?? ""),
+      );
+    const toggleAll = () =>
+      act(async () => {
+        checkboxes.forEach((checkbox) => checkbox.click());
+      });
+    const expectRowsInPlace = (checked: boolean) => {
+      expect(titles.map((title) => getTodoRowByText(container, title))).toEqual(
+        rows,
+      );
+      rows.slice(1).forEach((row, index) => {
+        expect(
+          rows[index].compareDocumentPosition(row) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      });
+      checkboxes.forEach((checkbox) => {
+        expect(checkbox.checked).toBe(checked);
+        expect(checkbox.disabled).toBe(false);
+        const row = checkbox.closest('[data-creator-xp-source="my-list-todo"]');
+        expect(Boolean(row?.querySelector(".line-through"))).toBe(checked);
+      });
+      expect(getCompletedToggle()).toBeUndefined();
+    };
+
+    await toggleAll();
+    expectRowsInPlace(true);
+
+    // Mirror the parent's stage-based ordering and a refresh that omits the task.
+    await rerender({ tasks: [nextTask, completedTask] });
+    expectRowsInPlace(true);
+    await rerender({ tasks: [nextTask] });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expectRowsInPlace(true);
+    await rerender({ tasks: [nextTask, completedTask] });
+
+    await toggleAll();
+    await rerender({ tasks: [task, nextTask] });
+    expectRowsInPlace(false);
+    await toggleAll();
+    await rerender({ tasks: [nextTask, completedTask] });
+    expectRowsInPlace(true);
+
+    await rerender({ open: false });
+    await rerender({ open: true });
+    expect(getCompletedToggle()?.textContent).toBe("Show completed");
+    checkboxes.forEach(({ id }) => {
+      expect(container.querySelector(`#${id}`)).toBeNull();
+    });
+
+    await act(async () => {
+      getCompletedToggle()?.click();
+    });
+    expect(getCompletedToggle()?.textContent).toBe("Hide completed");
+    checkboxes.forEach(({ id }) => {
+      const matches = container.querySelectorAll<HTMLInputElement>(`#${id}`);
+      expect(matches).toHaveLength(1);
+      expect(matches[0].checked).toBe(true);
+    });
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("keeps newly completed custom-list rows visible during a canonical refresh", async () => {
+    const item = manualTodo("custom-item", "Buy Milk", { listId: "errands-list" });
+    const neighbor = manualTodo("custom-neighbor", "Buy Bread", {
+      listId: item.listId,
+    });
+    loadMyListListsMock.mockResolvedValue([
+      { id: item.listId, name: "Errands", systemKey: null },
+    ]);
+    todoStorageMocks.loadTodos.mockResolvedValue([item, neighbor]);
+    todoStorageMocks.setTodoCompleted.mockImplementation(async (completion) => ({
+      ...item,
+      ...completion,
+    }));
+    const { container, rerender, root } = await renderSheet();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Select list, current list: My List"]',
+      )?.click();
+    });
+    await act(async () => {
+      Array.from(document.body.querySelectorAll("button"))
+        .find((button) => button.textContent?.trim() === "Errands")
+        ?.click();
+    });
+
+    const row = getTodoRowByText(container, item.title);
+    await clickCheckbox(row);
+    const { input } = getCheckboxParts(row);
+    expect(input.checked).toBe(true);
+    const completedItem = {
+      ...item,
+      ...todoStorageMocks.setTodoCompleted.mock.calls[0][0],
+    };
+    todoStorageMocks.loadTodos.mockResolvedValue([neighbor]);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(getTodoRowByText(container, item.title)).toBe(row);
+    expect(input.checked).toBe(true);
+    expect(
+      row.compareDocumentPosition(getTodoRowByText(container, neighbor.title)) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    todoStorageMocks.loadTodos.mockResolvedValue([completedItem, neighbor]);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await clickCheckbox(row);
+    expect(input.checked).toBe(false);
+    await clickCheckbox(row);
+    expect(input.checked).toBe(true);
+    expect(
+      todoStorageMocks.setTodoCompleted.mock.calls.map(
+        ([completion]) => completion.completed,
+      ),
+    ).toEqual([true, false, true]);
+
+    await rerender({ open: false });
+    await rerender({ open: true });
+    expect(container.querySelector(`#${input.id}`)).toBeNull();
+    expect(getTodoRowByText(container, neighbor.title)).toBeTruthy();
+    expect(
+      Array.from(container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "Show completed",
+      ),
+    ).toBe(true);
 
     await act(async () => {
       root.unmount();
