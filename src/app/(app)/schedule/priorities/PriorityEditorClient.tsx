@@ -3289,7 +3289,12 @@ function GlobalHabitDragOverlay({ habit }: { habit: RoadmapHabitItem }) {
 }
 
 function getHabitIdentity(habit: RoadmapHabitItem) {
-  return habit.skillIcon?.trim() || (habit.habitType === "CHORE" ? "◆" : "✦");
+  return (
+    habit.skillIcon?.trim() ||
+    habit.monumentEmoji?.trim() ||
+    habit.monumentIcon?.trim() ||
+    (habit.habitType === "CHORE" ? "🧹" : "🔁")
+  );
 }
 
 type HabitRoadmapTypeClassId = "CHORE" | "HABIT" | "SYNC" | "MEMO" | "PRACTICE";

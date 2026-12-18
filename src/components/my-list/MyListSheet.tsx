@@ -15,7 +15,7 @@ import {
   type TouchEvent as ReactTouchEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   AutoScrollActivator,
   closestCenter,
@@ -507,6 +507,7 @@ export type MyListManualRow = {
   skillIcon: string;
   priorityId: PriorityBucketId;
   dayBucketId: MyListDayBucketId | null;
+  inheritedMonumentId?: string | null;
   text: string;
   insertAfterRowKey: MyListRowKey | null;
 };
@@ -583,6 +584,7 @@ function sanitizeMyListManualRow(
     skillIcon: typeof record.skillIcon === "string" ? record.skillIcon : "",
     priorityId,
     dayBucketId: readMyListDayBucketFromUnknown(record),
+    inheritedMonumentId: readTrimmedString(record.inheritedMonumentId),
     text: typeof record.text === "string" ? record.text : "",
     insertAfterRowKey:
       typeof record.insertAfterRowKey === "string" &&
@@ -626,6 +628,7 @@ function canonicalTodoToMyListManualRow(
             : "",
       priorityId: todo.priorityId,
       dayBucketId: todo.dayBucketId,
+      inheritedMonumentId: metadata.inheritedMonumentId,
       text: todo.title,
       insertAfterRowKey: todo.insertAfterRowKey,
     },
@@ -1426,6 +1429,7 @@ function areManualRowsEquivalent(
       leftRow.skillIcon === rightRow.skillIcon &&
       leftRow.priorityId === rightRow.priorityId &&
       leftRow.dayBucketId === rightRow.dayBucketId &&
+      leftRow.inheritedMonumentId === rightRow.inheritedMonumentId &&
       leftRow.text === rightRow.text &&
       leftRow.insertAfterRowKey === rightRow.insertAfterRowKey
     );
@@ -2585,6 +2589,7 @@ export function MyListSheet({
                 metadata: {
                   skillName: row.skillName,
                   skillIcon: row.skillIcon,
+                  inheritedMonumentId: row.inheritedMonumentId ?? null,
                 },
               });
               continue;
@@ -2598,6 +2603,7 @@ export function MyListSheet({
               previous.completedAt !== row.completedAt ||
               previous.priorityId !== row.priorityId ||
               previous.dayBucketId !== row.dayBucketId ||
+              previous.inheritedMonumentId !== row.inheritedMonumentId ||
               previous.skillId !== row.skillId ||
               previous.skillName !== row.skillName ||
               previous.skillIcon !== row.skillIcon ||
@@ -2620,6 +2626,7 @@ export function MyListSheet({
                 metadata: {
                   skillName: row.skillName,
                   skillIcon: row.skillIcon,
+                  inheritedMonumentId: row.inheritedMonumentId ?? null,
                 },
                 sortOrder: nextEntry.index,
                 insertAfterRowKey: row.insertAfterRowKey,
@@ -3020,7 +3027,12 @@ export function MyListSheet({
         const skill = visibleRow.row.skillId
           ? (skillLookup.get(visibleRow.row.skillId) ?? null)
           : null;
-        return { monumentId: skill?.monument_id ?? null };
+        return {
+          monumentId:
+            visibleRow.row.inheritedMonumentId ??
+            skill?.monument_id ??
+            null,
+        };
       }
 
       if (visibleRow.rowType === "task") {
@@ -4670,76 +4682,119 @@ export function MyListSheet({
     ) => {
       event.stopPropagation();
 
-      const nativeEvent = event.nativeEvent;
-      if (nativeEvent.isComposing) return;
+      if (event.nativeEvent.isComposing) return;
       if (event.key !== "Enter" && event.key !== "Return") return;
 
       event.preventDefault();
-      if (activeView !== "list") return;
+      if (activeView !== "list" || event.repeat) return;
 
-      setPendingDeleteRowId(null);
-      setActiveSkillPickerRowKey(null);
-      setActivePriorityPickerRowKey(null);
-      setActiveDayPickerRowKey(null);
-      setManualSkillSearch("");
+      const currentText = event.currentTarget.value;
+      if (!currentText.trim()) return;
 
-      if (rowType === "manual" && rowId === EMPTY_DRAFT_MANUAL_ROW_ID) {
-        const realDraftRowId = createManualRowId();
-        const blankRowId = createManualRowId();
-        const draftText = event.currentTarget.value;
-        const blankRow = {
-          ...createManualRow(blankRowId, defaultPriority.id, selectedListId),
-          insertAfterRowKey: `manual:${realDraftRowId}` as const,
-        };
+      const source = activeTodoRows.find((item) =>
+        item.rowType === "manual"
+          ? rowType === "manual" && item.row.id === rowId
+          : item.rowType === "task"
+            ? rowType === "task" && item.task.id === rowId
+            : false
+      );
 
-        setPendingTitleFocusRowId(blankRowId);
-        updateManualRowsWithPersistence((currentRows) => {
-          const draftRow =
-            currentRows.find((row) => row.id === EMPTY_DRAFT_MANUAL_ROW_ID) ??
-            createManualRow(realDraftRowId, defaultPriority.id, selectedListId);
-          const realDraftRow = {
-            ...draftRow,
-            id: realDraftRowId,
-            text: draftText,
-            insertAfterRowKey: draftRow.insertAfterRowKey ?? null,
-          };
+      if (!source || source.rowType === "pinnedSource") return;
 
-          const draftIndex = currentRows.findIndex(
-            (row) => row.id === EMPTY_DRAFT_MANUAL_ROW_ID,
-          );
+      const skillMetadata =
+        source.rowType === "manual"
+          ? source.row
+          : resolveTaskSkillMetadata(source.task);
 
-          if (draftIndex < 0) {
-            return [...currentRows, realDraftRow, blankRow];
-          }
+      const priorityId = resolveVisibleRowPriorityGroupId(source);
+      const dayBucketId = resolveVisibleRowDayBucketId(source);
+      const monumentId =
+        resolveVisibleRowMonumentMetadata(source).monumentId;
 
-          const nextRows = [...currentRows];
-          nextRows.splice(draftIndex, 1, realDraftRow, blankRow);
-          return nextRows;
-        });
-        return;
-      }
+      const skillMonumentId = skillMetadata.skillId
+        ? skillLookup.get(skillMetadata.skillId)?.monument_id ?? null
+        : null;
 
-      const anchorKey = `${rowType}:${rowId}` as MyListRowKey;
-      const blankRow = {
+      const isDraft =
+        rowType === "manual" && rowId === EMPTY_DRAFT_MANUAL_ROW_ID;
+
+      const anchorId = isDraft ? createManualRowId() : rowId;
+      const anchorKey = `${rowType}:${anchorId}` as MyListRowKey;
+
+      const blankRow: MyListManualRow = {
         ...createManualRow(
           createManualRowId(),
-          defaultPriority.id,
+          priorityId,
           selectedListId,
         ),
+        skillId: skillMetadata.skillId,
+        skillName: skillMetadata.skillId
+          ? skillMetadata.skillName
+          : null,
+        skillIcon: skillMetadata.skillId
+          ? skillMetadata.skillIcon
+          : "",
+        dayBucketId,
+        inheritedMonumentId:
+          monumentId !== skillMonumentId ? monumentId : null,
         insertAfterRowKey: anchorKey,
       };
 
-      setPendingTitleFocusRowId(blankRow.id);
-      updateManualRowsWithPersistence((currentRows) =>
-        insertManualRowAfterAnchor(currentRows, anchorKey, blankRow),
-      );
+      flushSync(() => {
+        setPendingDeleteRowId(null);
+        setActiveSkillPickerRowKey(null);
+        setActivePriorityPickerRowKey(null);
+        setActiveDayPickerRowKey(null);
+        setManualSkillSearch("");
+
+        setPendingTitleFocusRowId(blankRow.id);
+        setEditingManualTitleRowIds((currentIds) => {
+          const nextIds = new Set(currentIds);
+          nextIds.delete(rowId);
+          nextIds.add(blankRow.id);
+          return nextIds;
+        });
+
+        updateManualRowsWithPersistence((currentRows) => {
+          if (isDraft && source.rowType === "manual") {
+            return [
+              ...currentRows,
+              {
+                ...source.row,
+                id: anchorId,
+                text: currentText,
+              },
+              blankRow,
+            ];
+          }
+
+          return insertManualRowAfterAnchor(
+            currentRows,
+            anchorKey,
+            blankRow,
+          );
+        });
+      });
+
+      const input = manualTitleInputRefs.current.get(blankRow.id);
+
+      if (input) {
+        input.focus({ preventScroll: !isDesktopRail });
+        input.setSelectionRange(0, 0);
+      }
     },
     [
       activeView,
+      activeTodoRows,
       createManualRowId,
-      defaultPriority.id,
       insertManualRowAfterAnchor,
+      isDesktopRail,
+      resolveTaskSkillMetadata,
+      resolveVisibleRowPriorityGroupId,
+      resolveVisibleRowDayBucketId,
+      resolveVisibleRowMonumentMetadata,
       selectedListId,
+      skillLookup,
       updateManualRowsWithPersistence,
     ],
   );
@@ -4835,6 +4890,7 @@ export function MyListSheet({
           ? {
               ...row,
               skillId: skill.id,
+              inheritedMonumentId: null,
               skillName: skill.name?.trim() || "Untitled skill",
               skillIcon: (skill.icon ?? "").trim() || "✦",
             }

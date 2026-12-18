@@ -518,7 +518,7 @@ function getSkillFilterData(
   const skill = skillId ? skillsById.get(skillId) : undefined;
   const id = skillId ?? rowSkill?.id ?? skill?.id ?? null;
   const name = skill?.name ?? rowSkill?.name ?? null;
-  const icon = skill?.icon ?? rowSkill?.icon ?? null;
+  const icon = skill?.icon?.trim() || rowSkill?.icon?.trim() || null;
   if (!id && !name && !icon) return null;
   return { id, name, icon };
 }
@@ -555,17 +555,26 @@ function firstRelatedRow<T>(value?: T | T[] | null): T | null {
 
 function normalizeGoal(
   row: GoalRow,
-  skillsById: Map<string, SkillMetadataRow> = new Map()
+  skillsById: Map<string, SkillMetadataRow> = new Map(),
+  monumentsById: Map<string, MonumentRow> = new Map()
 ): RoadmapPriorityGoal {
+  const relatedMonument = firstRelatedRow(row.monument);
+  const monumentId = row.monument_id ?? relatedMonument?.id ?? null;
+  const monument = monumentId
+    ? monumentsById.get(monumentId) ?? relatedMonument
+    : relatedMonument;
+  const monumentEmoji =
+    monument?.emoji?.trim() || relatedMonument?.emoji?.trim() || null;
+
   return {
     id: row.id,
     name: (row.name ?? "").trim() || "Untitled Goal",
     emoji: row.emoji ?? null,
     areaId: row.area_id ?? null,
-    monumentId: row.monument_id ?? row.monument?.id ?? null,
-    monumentName: row.monument?.title ?? null,
-    monumentIcon: row.monument?.emoji ?? null,
-    monumentEmoji: row.monument?.emoji ?? null,
+    monumentId,
+    monumentName: monument?.title ?? null,
+    monumentIcon: monumentEmoji,
+    monumentEmoji,
     skills: collectGoalSkills(row, skillsById),
     priority: normalizePriority(row.priority_code ?? row.priority),
     status: row.status ?? null,
@@ -640,7 +649,11 @@ function normalizeGoal(
         return {
           id: project.id as string,
           name: (project.name ?? "").trim() || "Untitled Project",
-          emoji: primarySkill?.icon ?? null,
+          emoji:
+            primarySkill?.icon?.trim() ||
+            [...projectSkills, ...taskSkillOptions]
+              .find((skill) => skill.icon?.trim())?.icon?.trim() ||
+            null,
           skillId: primarySkill?.id ?? null,
           skillName: primarySkill?.name ?? null,
           skillIcon: primarySkill?.icon ?? null,
@@ -664,12 +677,17 @@ function normalizeGoal(
 function normalizeHabit(
   row: HabitRow,
   monumentsById: Map<string, MonumentRow> = new Map(),
-  areaIdBySkillId: Map<string, string> = new Map()
+  areaIdBySkillId: Map<string, string> = new Map(),
+  skillsById: Map<string, SkillMetadataRow> = new Map()
 ): RoadmapHabitItem {
-  const skill = firstRelatedRow(row.skill);
+  const relatedSkill = firstRelatedRow(row.skill);
   const goal = firstRelatedRow(row.goal);
-  const skillId = row.skill_id ?? skill?.id ?? null;
-  const skillMonumentId = skill?.monument_id ?? null;
+  const skillId = row.skill_id ?? relatedSkill?.id ?? null;
+  const skill = skillId
+    ? skillsById.get(skillId) ?? relatedSkill
+    : relatedSkill;
+  const skillMonumentId =
+    skill?.monument_id ?? relatedSkill?.monument_id ?? null;
   const goalMonumentId = goal?.monument_id ?? null;
   const monumentId = skillMonumentId ?? goalMonumentId;
   const monument = monumentId ? monumentsById.get(monumentId) : undefined;
@@ -681,8 +699,8 @@ function normalizeHabit(
     rawHabitType: row.habit_type ?? null,
     globalOrder: parseGlobalRank(row.global_order),
     skillId,
-    skillName: skill?.name ?? null,
-    skillIcon: skill?.icon ?? null,
+    skillName: skill?.name ?? relatedSkill?.name ?? null,
+    skillIcon: skill?.icon?.trim() || relatedSkill?.icon?.trim() || null,
     skillMonumentId,
     areaId: skillId ? areaIdBySkillId.get(skillId) ?? null : null,
     goalId: row.goal_id ?? goal?.id ?? null,
@@ -707,10 +725,11 @@ function normalizeHabit(
 function normalizeCampaignGoal(
   row: GoalRow,
   campaignGoal: CampaignGoalRow,
-  skillsById: Map<string, SkillMetadataRow> = new Map()
+  skillsById: Map<string, SkillMetadataRow> = new Map(),
+  monumentsById: Map<string, MonumentRow> = new Map()
 ): RoadmapPriorityGoal {
   return {
-    ...normalizeGoal(row, skillsById),
+    ...normalizeGoal(row, skillsById, monumentsById),
     campaignPosition: parseGlobalRank(campaignGoal.position),
     campaignGoalCreatedAt: campaignGoal.created_at ?? null,
   };
@@ -824,7 +843,7 @@ function buildGlobalPriorityItems({
       }
       campaignNestedGoalsById.set(
         goal.id,
-        normalizeCampaignGoal(goal, campaignGoal, skillsById)
+        normalizeCampaignGoal(goal, campaignGoal, skillsById, monumentsById)
       );
     }
 
@@ -885,7 +904,7 @@ function buildGlobalPriorityItems({
         !goal.circle_id && !isCompletedGoal(goal.status) && !campaignGoalIds.has(goal.id)
     )
     .map((goal) => {
-      const normalizedGoal = normalizeGoal(goal, skillsById);
+      const normalizedGoal = normalizeGoal(goal, skillsById, monumentsById);
 
       return {
         id: goal.id,
@@ -1435,7 +1454,7 @@ export async function loadPriorityEditorProps(
     habits
       .filter((habit) => !habit.circle_id)
       .map((habit) =>
-        normalizeHabit(habit, monumentsById, areaIdByHabitSkillId)
+        normalizeHabit(habit, monumentsById, areaIdByHabitSkillId, skillsById)
       )
   );
   const monumentFilterOptions = allMonuments
