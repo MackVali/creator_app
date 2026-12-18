@@ -5,12 +5,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
 import {
   dispatchCreatorXpBurstStatus,
   subscribeToCreatorXpBurstArrivals,
@@ -91,10 +92,14 @@ const DEFAULT_TOP_OFFSET_PX = 16;
 const DEFAULT_PROGRESS_FROM = 0;
 const DEFAULT_PROGRESS_TO = 0;
 const SCHEDULED_EVENT_SURGE_DEDUPE_TTL_MS = 5 * 60 * 1000;
-const CREATOR_XP_HEX_FILL_DURATION_MS = 1900;
-const CREATOR_XP_LEVEL_BREAK_FILL_DURATION_MS = 1180;
+const FORGE_BUILD_MS = 300;
+const FORGE_FILL_MS = 720;
+const FORGE_FADE_MS = 430;
+const FORGE_FILL_END_MS = FORGE_BUILD_MS + FORGE_FILL_MS;
+const FORGE_DURATION_MS = FORGE_FILL_END_MS + FORGE_FADE_MS;
+const CREATOR_XP_LEVEL_BREAK_FILL_DURATION_MS = 920;
 const CREATOR_XP_HEX_IGNITION_DURATION_MS = 720;
-const CREATOR_XP_LEVEL_BREAK_HOLD_MS = 150;
+const CREATOR_XP_LEVEL_BREAK_HOLD_MS = 90;
 const CREATOR_XP_LEVEL_BREAK_OVERLOAD_MS = 430;
 const CREATOR_XP_LEVEL_BREAK_ROLLOVER_MS = 390;
 const CREATOR_XP_HEX_ACTIVE_COLOR = "rgb(74, 222, 128)";
@@ -229,6 +234,128 @@ function resolveCreatorXpHexPoint(progress: number) {
   return points[0];
 }
 
+function smoothstep(t: number) {
+  const x = Math.min(Math.max(t, 0), 1);
+  return x * x * (3 - 2 * x);
+}
+
+// The badge is keyed by surge. Freeze its last frame during AnimatePresence exit.
+function useForgeElapsed(active: boolean) {
+  const isPresent = useIsPresent();
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (!active || !isPresent) return;
+    const start = performance.now();
+    let frame = window.requestAnimationFrame(function tick() {
+      const time = performance.now() - start;
+      setElapsed(Math.min(time, FORGE_DURATION_MS));
+      if (time < FORGE_DURATION_MS) frame = window.requestAnimationFrame(tick);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [active, isPresent]);
+
+  return elapsed;
+}
+
+function CrystalForgeLighting({
+  elapsed,
+  energy,
+  fill,
+  start,
+  gain,
+}: {
+  elapsed: number;
+  energy: number;
+  fill: number;
+  start: number;
+  gain: number;
+}) {
+  const id = useId();
+  const sweep = smoothstep(elapsed / FORGE_FILL_END_MS);
+  const echo = smoothstep((elapsed - FORGE_FILL_END_MS) / FORGE_FADE_MS);
+  const lead = Math.min(3, gain);
+  const stroke = {
+    d: CREATOR_XP_HEX_PATH,
+    pathLength: 100,
+    strokeDasharray: `${gain} 100`,
+    strokeDashoffset: -start,
+  };
+
+  return (
+    <>
+      <defs>
+        <clipPath id={`${id}-clip`}>
+          <path d={CREATOR_XP_HEX_PATH} />
+        </clipPath>
+        <linearGradient id={`${id}-reflection`} x2="100%" y2="25%">
+          <stop stopColor="#34d399" stopOpacity="0" />
+          <stop offset="0.5" stopColor="#6ee7b7" stopOpacity="0.55" />
+          <stop offset="1" stopColor="#34d399" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id={`${id}-energy`} x2="100%" y2="100%">
+          <stop stopColor="#34d399" />
+          <stop offset="0.5" stopColor="#86efac" />
+          <stop offset="1" stopColor="#4ade80" />
+        </linearGradient>
+        <filter id={`${id}-glow`} x="-25%" y="-25%" width="150%" height="150%">
+          <feGaussianBlur stdDeviation="2.4" />
+        </filter>
+      </defs>
+      <g clipPath={`url(#${id}-clip)`}>
+        {CREATOR_XP_HEX_POINTS.map((point, index, points) => {
+          const next = points[(index + 1) % points.length];
+          const light = smoothstep((elapsed - index * 72) / 160);
+          return (
+            <path
+              key={index}
+              d={`M50 50 L${point.x} ${point.y} L${next.x} ${next.y} Z`}
+              fill="#34d399"
+              opacity={(index % 2 ? 0.045 : 0.025) * light * energy}
+            />
+          );
+        })}
+        <rect
+          x={-60 + 170 * sweep}
+          width="50"
+          height="100"
+          fill={`url(#${id}-reflection)`}
+          opacity={0.12 * Math.sin(Math.PI * sweep)}
+        />
+      </g>
+      {gain > 0 ? (
+        <g
+          fill="none"
+          stroke={`url(#${id}-energy)`}
+          strokeLinejoin="round"
+          opacity={energy * smoothstep(fill * 8)}
+        >
+          <path {...stroke} strokeWidth="8" opacity="0.45" filter={`url(#${id}-glow)`} />
+          <path {...stroke} strokeWidth="3.8" />
+          <path
+            {...stroke}
+            stroke="#bbf7d0"
+            strokeWidth="1.25"
+            strokeDasharray={`${lead} 100`}
+            strokeDashoffset={-(start + gain - lead)}
+          />
+        </g>
+      ) : null}
+      {echo > 0 ? (
+        <path
+          d={CREATOR_XP_HEX_PATH}
+          fill="none"
+          stroke="#6ee7b7"
+          strokeWidth="1.25"
+          strokeLinejoin="round"
+          transform={`translate(50 50) scale(${1 + 0.11 * echo}) translate(-50 -50)`}
+          opacity={0.23 * Math.sin(Math.PI * echo)}
+        />
+      ) : null}
+    </>
+  );
+}
+
 function CreatorXpHexBadge({
   surge,
   progressFrom,
@@ -238,6 +365,7 @@ function CreatorXpHexBadge({
   skillIcon,
   level,
   burnActive,
+  onLevelBreakReveal,
 }: {
   surge: CreatorXpSurgeHudData;
   progressFrom: number;
@@ -247,6 +375,7 @@ function CreatorXpHexBadge({
   skillIcon: string;
   level: number | null;
   burnActive: boolean;
+  onLevelBreakReveal: (id: number) => void;
 }) {
   const progressTarget = isLevelBreak
     ? 100
@@ -254,7 +383,19 @@ function CreatorXpHexBadge({
       ? 100
       : progressTo;
   const hasGain =
-    progressTarget - progressFrom > CREATOR_XP_HEX_GAIN_EPSILON;
+    progressTarget - progressFrom > (isLevelBreak ? CREATOR_XP_HEX_GAIN_EPSILON : 0);
+  const forgeActive = !isLevelBreak && !prefersReducedMotion && burnActive && hasGain;
+  const elapsed = useForgeElapsed(forgeActive);
+  const fill = smoothstep((elapsed - FORGE_BUILD_MS) / FORGE_FILL_MS);
+  const energy = 1 - smoothstep((elapsed - FORGE_FILL_END_MS) / FORGE_FADE_MS);
+  const lift = smoothstep(elapsed / FORGE_BUILD_MS) * energy;
+  const forgeStyle = forgeActive && lift > 0
+    ? { transform: `translateY(${-2 * lift}px) scale(${1 + 0.046 * lift})` }
+    : undefined;
+  // Grow the settled outline continuously, including gains below the level-up threshold.
+  const forgeProgress = prefersReducedMotion || fill === 1
+    ? progressTarget
+    : progressFrom + (progressTarget - progressFrom) * fill;
   const initialProgress = prefersReducedMotion ? progressTarget : progressFrom;
   const [animatedProgress, setAnimatedProgress] = useState(initialProgress);
   const [overloadActive, setOverloadActive] = useState(false);
@@ -267,12 +408,12 @@ function CreatorXpHexBadge({
       ? Math.min(Math.max(surge.levelBreak.progressRolloverTo, 0), 100)
       : 0;
   const hasRolloverProgress = rolloverTarget > 0;
-  const burnHeadPoint = resolveCreatorXpHexPoint(animatedProgress);
+  const burnHeadPoint = isLevelBreak ? resolveCreatorXpHexPoint(animatedProgress) : null;
   const baseProgress =
-    hasRolledOver || (prefersReducedMotion && isLevelBreak)
-      ? animatedProgress
-      : prefersReducedMotion
-        ? progressTarget
+    !isLevelBreak
+      ? forgeProgress
+      : hasRolledOver || prefersReducedMotion
+        ? animatedProgress
         : progressFrom;
   const baseProgressStrokeOffset = 100 - baseProgress;
   const animatedGainLength = Math.min(
@@ -280,10 +421,11 @@ function CreatorXpHexBadge({
     100 - progressFrom
   );
   const showAnimatedGain =
+    isLevelBreak &&
     !prefersReducedMotion &&
     !hasRolledOver &&
     animatedGainLength > CREATOR_XP_HEX_GAIN_EPSILON;
-  const showHexIgnition = !prefersReducedMotion && burnActive && hasGain;
+  const showHexIgnition = isLevelBreak && !prefersReducedMotion && burnActive && hasGain;
   const showBurnHead = showAnimatedGain && animatedProgress > 0;
   const gainStrokeDasharray = `${animatedGainLength} 100`;
   const gainStrokeDashoffset = -progressFrom;
@@ -293,11 +435,7 @@ function CreatorXpHexBadge({
     progressFrom,
     animatedProgress - burnTailLength
   );
-  const ignitionOpacityPeak = isLevelBreak ? 0.18 : 0.14;
   const fillDelayMs = 90;
-  const fillDurationMs = isLevelBreak
-    ? CREATOR_XP_LEVEL_BREAK_FILL_DURATION_MS
-    : CREATOR_XP_HEX_FILL_DURATION_MS;
   const levelBreakNewLevel =
     typeof surge.levelBreak?.newLevel === "number" &&
     Number.isFinite(surge.levelBreak.newLevel)
@@ -314,19 +452,21 @@ function CreatorXpHexBadge({
     }
 
     levelBreakFeedbackFiredRef.current = surge.id;
+    onLevelBreakReveal(surge.id);
     void hapticLevelUp();
     void playUiSound("taskComplete", { volume: 0.72 });
-  }, [isLevelBreak, surge.id]);
+  }, [isLevelBreak, surge.id, onLevelBreakReveal]);
 
   useEffect(() => {
+    if (!isLevelBreak) return;
     setOverloadActive(false);
     setHasRolledOver(false);
-    setDisplayLevel(isLevelBreak ? levelBreakOldLevel : level);
+    setDisplayLevel(levelBreakOldLevel);
 
     if (prefersReducedMotion) {
-      setAnimatedProgress(isLevelBreak ? rolloverTarget : progressTarget);
-      setHasRolledOver(isLevelBreak);
-      setDisplayLevel(isLevelBreak ? levelBreakNewLevel : level);
+      setAnimatedProgress(rolloverTarget);
+      setHasRolledOver(true);
+      setDisplayLevel(levelBreakNewLevel);
       fireLevelBreakFeedback();
       return;
     }
@@ -350,7 +490,7 @@ function CreatorXpHexBadge({
       frame = window.requestAnimationFrame(function animate(timestamp) {
         startTime ??= timestamp;
         const elapsed = timestamp - startTime;
-        const progress = Math.min(elapsed / fillDurationMs, 1);
+        const progress = Math.min(elapsed / CREATOR_XP_LEVEL_BREAK_FILL_DURATION_MS, 1);
         const easedProgress = easeCreatorXpHexFill(progress);
         setAnimatedProgress(
           progressFrom + (progressTarget - progressFrom) * easedProgress
@@ -360,8 +500,6 @@ function CreatorXpHexBadge({
           frame = window.requestAnimationFrame(animate);
           return;
         }
-
-        if (!isLevelBreak) return;
 
         overloadStartTimeout = window.setTimeout(() => {
           setOverloadActive(true);
@@ -423,11 +561,9 @@ function CreatorXpHexBadge({
     hasGain,
     hasRolloverProgress,
     isLevelBreak,
-    level,
     levelBreakNewLevel,
     levelBreakOldLevel,
     prefersReducedMotion,
-    fillDurationMs,
     fireLevelBreakFeedback,
     progressFrom,
     progressTarget,
@@ -468,22 +604,37 @@ function CreatorXpHexBadge({
         />
       ) : null}
       {isLevelBreak ? (
-        <motion.div
-          className="absolute inset-[-16px] rounded-full border border-white/35 shadow-[0_0_34px_rgba(255,255,255,0.18)]"
+        <motion.svg
+          viewBox="0 0 100 100"
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
           initial={false}
           animate={
             overloadActive && !prefersReducedMotion
-              ? { opacity: [0, 0.78, 0], scale: [0.82, 1.22, 1.34] }
-              : { opacity: 0, scale: 0.9 }
+              ? {
+                  opacity: [0, 0.65, 0],
+                  scale: [1, 1.1, 1.22],
+                }
+              : { opacity: 0, scale: 1 }
           }
           transition={{
-            duration: 0.38,
+            duration: CREATOR_XP_LEVEL_BREAK_OVERLOAD_MS / 1000,
             ease: [0.16, 1, 0.3, 1],
           }}
+          style={{ transformOrigin: "50% 50%" }}
           aria-hidden="true"
-        />
+        >
+          <path
+            d={CREATOR_XP_HEX_PATH}
+            fill="none"
+            stroke="rgb(193, 255, 212)"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </motion.svg>
       ) : null}
       <svg
+        style={forgeStyle}
         className="absolute inset-0 h-full w-full overflow-visible"
         viewBox="0 0 100 100"
         aria-hidden="true"
@@ -521,7 +672,7 @@ function CreatorXpHexBadge({
                 duration: CREATOR_XP_HEX_IGNITION_DURATION_MS / 1000,
                 ease: [0.22, 1, 0.36, 1],
               }}
-              opacity={ignitionOpacityPeak}
+              opacity="0.18"
             />
             <path
               d={CREATOR_XP_HEX_PATH}
@@ -531,7 +682,7 @@ function CreatorXpHexBadge({
               strokeWidth="2.2"
               strokeLinecap="round"
               strokeLinejoin="round"
-              opacity={isLevelBreak ? 0.2 : 0.16}
+              opacity="0.2"
             />
           </motion.g>
         ) : null}
@@ -571,6 +722,15 @@ function CreatorXpHexBadge({
           strokeDashoffset={baseProgressStrokeOffset}
           opacity="0.72"
         />
+        {forgeActive && elapsed < FORGE_DURATION_MS ? (
+          <CrystalForgeLighting
+            elapsed={elapsed}
+            energy={energy}
+            fill={fill}
+            start={progressFrom}
+            gain={forgeProgress - progressFrom}
+          />
+        ) : null}
         {showAnimatedGain ? (
           <path
             d={CREATOR_XP_HEX_PATH}
@@ -613,7 +773,7 @@ function CreatorXpHexBadge({
             opacity="0.26"
           />
         ) : null}
-        {showBurnHead ? (
+        {showBurnHead && burnHeadPoint ? (
           <g>
             <circle
               cx={burnHeadPoint.x}
@@ -656,7 +816,7 @@ function CreatorXpHexBadge({
               strokeWidth="9.2"
               strokeLinecap="round"
               strokeLinejoin="round"
-              opacity="0.9"
+              opacity="0.65"
             />
             <path
               d={CREATOR_XP_HEX_PATH}
@@ -678,7 +838,7 @@ function CreatorXpHexBadge({
         />
       </svg>
 
-      <div className="absolute inset-0 grid place-items-center px-6">
+      <div style={forgeStyle} className="absolute inset-0 grid place-items-center px-6">
         <div className="min-w-0 translate-y-0.5">
           <div className="text-[32px] leading-none">
             {skillIcon}
@@ -761,7 +921,9 @@ function CreatorXpSurgeHud({
   onDismiss: (id: number) => void;
 }) {
   const prefersReducedMotion = useReducedMotion();
-  const [burnActive, setBurnActive] = useState(false);
+  const [arrivedId, setArrivedId] = useState<number | null>(null);
+  const [revealedLevelBreakId, setRevealedLevelBreakId] =
+    useState<number | null>(null);
   const surgeId = surge?.id ?? null;
 
   useEffect(() => {
@@ -774,21 +936,12 @@ function CreatorXpSurgeHud({
   }, [onDismiss, surge]);
 
   useEffect(() => {
-    if (surgeId === null) {
-      setBurnActive(false);
-      return;
-    }
-    if (prefersReducedMotion) {
-      setBurnActive(true);
-      return;
-    }
-
-    setBurnActive(false);
+    if (surgeId === null || prefersReducedMotion) return;
     let hasIgnited = false;
     const ignite = () => {
       if (hasIgnited) return;
       hasIgnited = true;
-      setBurnActive(true);
+      setArrivedId(surgeId);
       dispatchCreatorXpBurstStatus("XP: border ignite");
     };
     const fallback = window.setTimeout(ignite, 820);
@@ -859,7 +1012,8 @@ function CreatorXpSurgeHud({
               prefersReducedMotion={prefersReducedMotion}
               skillIcon={skillIcon}
               level={level}
-              burnActive={burnActive}
+              burnActive={arrivedId === surge.id}
+              onLevelBreakReveal={setRevealedLevelBreakId}
             />
 
             {isLevelBreak ? (
@@ -870,12 +1024,12 @@ function CreatorXpSurgeHud({
                     : { opacity: 0, y: 2, scale: 0.98 }
                 }
                 animate={
-                  prefersReducedMotion
-                    ? { opacity: 1 }
-                    : { opacity: 1, y: 0, scale: 1 }
+                  revealedLevelBreakId === surge.id
+                    ? { opacity: 1, y: 0, scale: 1 }
+                    : { opacity: 0, y: 2, scale: 0.98 }
                 }
                 transition={{
-                  delay: prefersReducedMotion ? 0 : 1.42,
+                  delay: 0,
                   duration: 0.22,
                   ease: [0.22, 0.72, 0.24, 1],
                 }}

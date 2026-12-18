@@ -93,7 +93,7 @@ import {
   sortMatrixScheduledItems as sortSharedMatrixScheduledItems,
 } from "@/lib/matrix/scheduledEvents";
 import {
-  hapticComplete,
+  hapticMediumImpact,
   hapticErrorPattern,
   hapticWarningPattern,
 } from "@/lib/haptics/creatorHaptics";
@@ -7556,6 +7556,13 @@ export function MatrixContent({
           void hapticWarningPattern();
           return false;
         }
+        if (
+          persistedStatus === "completed" &&
+          options?.hapticOnComplete !== false
+        ) {
+          void hapticMediumImpact();
+        }
+
         const scheduledXpKind = getMatrixScheduledXpKind(eventBeforeCompletion);
         const scheduledOccurrenceStem =
           scheduledXpKind && eventBeforeCompletion
@@ -7868,12 +7875,6 @@ export function MatrixContent({
           ),
         }));
 
-        if (
-          persistedStatus === "completed" &&
-          options?.hapticOnComplete !== false
-        ) {
-          void hapticComplete();
-        }
         return true;
       } catch (error) {
         console.error("Failed to toggle scheduled Matrix Event", error);
@@ -8650,6 +8651,10 @@ export function MatrixContent({
         }
         pendingDueHabitCompletionKeysRef.current.add(completionKey);
         pendingCompletionKey = completionKey;
+
+        if (!completedToday) {
+          void hapticMediumImpact();
+        }
         const nextDueHabitOverride: MatrixDueHabitCompletionOverride = {
           completed: !completedToday,
           completedAt: !completedToday ? completedAt : null,
@@ -8933,9 +8938,6 @@ export function MatrixContent({
             ),
           };
         });
-        if (!completedToday) {
-          void hapticComplete();
-        }
         return true;
       } catch (error) {
         console.error("Failed to toggle due Matrix habit", error);

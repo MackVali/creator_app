@@ -290,6 +290,21 @@ export async function POST(request: NextRequest) {
       routeStatus = 500;
       throw err;
     }
+  } catch (err) {
+    routeStatus = 500;
+    routeError = buildSchedulerFatalPayload(err);
+
+    console.error("[SCHEDULER_FATAL]", err);
+
+    return NextResponse.json(
+      {
+        error: "Scheduler run failed",
+        ...(process.env.NODE_ENV !== "production"
+          ? { detail: routeError.shortMessage }
+          : {}),
+      },
+      { status: 500 }
+    );
   } finally {
     timing.route.totalMs = elapsedMs(routeStartedAt);
     timing.route.status = routeStatus;

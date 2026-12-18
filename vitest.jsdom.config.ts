@@ -8,6 +8,7 @@ export default defineConfig({
   },
   resolve: {
     alias: [
+      { find: "@/components/billing/PaywallModal", replacement: path.resolve(__dirname, "src/components/billing/PaywallModal.tsx") },
       { find: "@/components/ai/OperatorAiSheet", replacement: path.resolve(__dirname, "src/components/ai/OperatorAiSheet.tsx") },
       { find: "@/app", replacement: path.resolve(__dirname, "src/app") },
       { find: "@/components/FlameEmber", replacement: path.resolve(__dirname, "src/components/FlameEmber.tsx") },

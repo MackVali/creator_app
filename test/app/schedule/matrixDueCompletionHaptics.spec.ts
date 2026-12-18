@@ -24,41 +24,17 @@ const functionBlock = (name: string) => {
 };
 
 describe("Matrix Due panel completion haptics", () => {
-  it("successful Due habit completion triggers one shared completion haptic after finalization", () => {
+  it("fires one immediate Due completion impact before network requests", () => {
     const block = callbackBlock("handleCompleteDueHabit");
-    const haptic = block.indexOf("void hapticComplete();");
-    const responseFailure = block.indexOf("if (!response.ok)");
-    const xpRollbackCheck = block.indexOf("const shouldRollbackCompletion");
-    const localFinalization = block.lastIndexOf("setState((current) => {");
-    const hapticGate = block.lastIndexOf("if (!completedToday)", haptic);
+    const haptic = block.indexOf("void hapticMediumImpact();");
+    const lock = block.indexOf("pendingCompletionKey = completionKey;");
+    const repair = block.indexOf("await reverseMatrixXpOccurrence(");
 
-    expect(countOccurrences(block, "void hapticComplete();")).toBe(1);
-    expect(haptic).toBeGreaterThan(responseFailure);
-    expect(haptic).toBeGreaterThan(xpRollbackCheck);
-    expect(haptic).toBeGreaterThan(localFinalization);
-    expect(hapticGate).toBeGreaterThan(localFinalization);
-  });
-
-  it("failed Due habit completion paths do not trigger completion haptics", () => {
-    const block = callbackBlock("handleCompleteDueHabit");
-    const haptic = block.indexOf("void hapticComplete();");
-    const catchBlock = block.slice(
-      block.indexOf("catch (error)"),
-      block.indexOf("finally")
-    );
-    const rollbackBranch = block.slice(
-      block.indexOf("if (shouldRollbackCompletion)"),
-      block.indexOf("} else {", block.indexOf("if (shouldRollbackCompletion)"))
-    );
-    const responseFailure = block.slice(
-      block.indexOf("if (!response.ok)"),
-      block.indexOf("if (!completedToday) {", block.indexOf("if (!response.ok)") + 1)
-    );
-
-    expect(catchBlock).not.toContain("hapticComplete");
-    expect(rollbackBranch).not.toContain("hapticComplete");
-    expect(responseFailure).not.toContain("hapticComplete");
-    expect(haptic).toBeGreaterThan(block.indexOf("setState((current) => {"));
+    expect(countOccurrences(block, "void hapticMediumImpact();")).toBe(1);
+    expect(haptic).toBeGreaterThan(lock);
+    expect(haptic).toBeLessThan(repair);
+    expect(block.lastIndexOf("if (!completedToday)", haptic)).toBeGreaterThan(lock);
+    expect(block).not.toContain("void hapticComplete();");
   });
 
   it("touch and click Due-card entry points converge before the haptic call", () => {
@@ -67,7 +43,7 @@ describe("Matrix Due panel completion haptics", () => {
     const routineCard = functionBlock("MatrixRoutineCard");
     const todoRow = functionBlock("MatrixTodoRow");
 
-    expect(block.indexOf("if (completingDueHabitIdsRef.current.has(habitId)) return;"))
+    expect(block.indexOf("if (completingDueHabitIdsRef.current.has(habitId)) return false;"))
       .toBeLessThan(block.indexOf("completingDueHabitIdsRef.current.add(habitId);"));
     expect(block.indexOf("completingDueHabitIdsRef.current.add(habitId);"))
       .toBeLessThan(block.indexOf("const response = await fetch("));
@@ -92,15 +68,15 @@ describe("Matrix Due panel completion haptics", () => {
     expect(dueHabitCard).not.toContain("hapticComplete");
   });
 
-  it("existing scheduled Matrix completion haptic behavior remains unchanged", () => {
+  it("scheduled Matrix completion fires one immediate impact", () => {
     const scheduledBlock = callbackBlock("commitScheduledEventCompletion");
     const scheduledCard = functionBlock("ScheduledEventCard");
 
-    expect(countOccurrences(scheduledBlock, "void hapticComplete();")).toBe(1);
+    expect(countOccurrences(scheduledBlock, "void hapticMediumImpact();")).toBe(1);
     expect(scheduledBlock).toContain('persistedStatus === "completed"');
     expect(scheduledBlock).toContain("options?.hapticOnComplete !== false");
-    expect(scheduledBlock.indexOf("void hapticComplete();")).toBeGreaterThan(
-      scheduledBlock.indexOf("setState((current) => ({")
+    expect(scheduledBlock.indexOf("void hapticMediumImpact();")).toBeLessThan(
+      scheduledBlock.indexOf("await reverseMatrixXpOccurrence(")
     );
     expect(scheduledCard).toContain(
       "const targetHabit = event.routine.habits.find("
