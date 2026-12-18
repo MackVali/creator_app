@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,6 +15,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { PaywallModal } from "@/components/billing/PaywallModal";
 import { cn } from "@/lib/utils";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/types/supabase";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import { ChevronUp, ChevronDown, MoreVertical, Pencil, Trash2, Wand2, MapPin, Check, Plus } from "lucide-react";
 import {
@@ -32,8 +35,12 @@ import {
 } from "@/components/ui/select";
 import FlameEmber, { type FlameLevel } from "@/components/FlameEmber";
 import { ENERGY } from "@/lib/scheduler/config";
-import { useLocationContexts, type LocationContextOption } from "@/lib/hooks/useLocationContexts";
-import { normalizeLocationValue, resolveLocationContextId } from "@/lib/location-metadata";
+import { useLocationContexts } from "@/lib/hooks/useLocationContexts";
+import { normalizeLocationValue } from "@/lib/location-metadata";
+import {
+  constraintColumns, createConstraintQueue, defaultConstraints, saveConstraints,
+  readConstraints, syncWhitelists, toggleSelection, type BlockConstraints,
+} from "@/lib/scheduler/dayTypeConstraints";
 import type { SchedulerModeType } from "@/lib/scheduler/modes";
 import { HABIT_TYPE_OPTIONS } from "@/components/habits/habit-form-fields";
 import { getSkillsForUser, type Skill } from "@/lib/queries/skills";
@@ -69,19 +76,6 @@ type TimeBlockEditScope = "only-day-type" | "everywhere";
 type TimeBlockEditContext =
   | { mode: "selected-day-type"; dayTypeId: string; sourceBlockId: string }
   | { mode: "all-blocks"; sourceBlockId: string };
-
-type DayTypeBlockLink = {
-  id?: string;
-  day_type_id: string;
-  time_block_id: string;
-  energy?: FlameLevel | null;
-  block_type?: BlockType | null;
-  location_context_id?: string | null;
-  allow_all_habit_types?: boolean | null;
-  allow_all_skills?: boolean | null;
-  allow_all_areas?: boolean | null;
-  allow_all_monuments?: boolean | null;
-};
 
 type TimeBlockOverlapConflict = {
   dayKey: string;
@@ -300,12 +294,6 @@ function isBasicWeekdayDayType(dayType: DayType | null | undefined, dayKey: stri
   return normalizeLabel(dayType?.name) === getAverageDayTypeName(dayKey);
 }
 
-function normalizeHabitTypeValue(value?: string | null): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim().toUpperCase();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
 function sortTimeBlocks(blocks: TimeBlock[]): TimeBlock[] {
   const score = (block: TimeBlock) => parseTimeToMinutes(block.start_local) ?? 0;
   return [...blocks].sort((a, b) => {
@@ -345,67 +333,6 @@ function nudgeTime(value: string, deltaMinutes: number): string {
   if (minutes === null) return value;
   const wrapped = (minutes + deltaMinutes + 1440) % 1440;
   return minutesToLabel(wrapped);
-}
-
-async function resolveLocationIdsForBlocks({
-  supabase,
-  userId,
-  dayTypeId,
-  blockIds,
-  blockLocations,
-  selectableLocations,
-}: {
-  supabase: NonNullable<ReturnType<typeof getSupabaseBrowser>>;
-  userId: string;
-  dayTypeId: string | null | undefined;
-  blockIds: string[];
-  blockLocations: Map<string, LocationContextOption | null>;
-  selectableLocations: LocationContextOption[];
-}) {
-  const cache = new Map<string, string | null>();
-  const resolved = new Map<string, string | null>();
-
-  const normalizeId = (candidate?: string | null) =>
-    candidate && candidate !== "__any__" ? candidate : null;
-
-  for (const blockId of blockIds) {
-    const stateKey = getDayTypeBlockStateKey(dayTypeId, blockId);
-    const option = stateKey ? blockLocations.get(stateKey) : null;
-    const normalized = normalizeLocationValue(option?.value ?? option?.label ?? null);
-    if (!normalized) {
-      resolved.set(blockId, null);
-      continue;
-    }
-
-    const directId = normalizeId(option?.id);
-    if (directId) {
-      resolved.set(blockId, directId);
-      cache.set(normalized, directId);
-      continue;
-    }
-
-    const matchedOption =
-      selectableLocations.find((opt) => normalizeLocationValue(opt.value) === normalized) ??
-      selectableLocations.find((opt) => normalizeId(opt.id) === normalizeId(option?.id));
-
-    const matchedId = normalizeId(matchedOption?.id);
-    if (matchedId) {
-      resolved.set(blockId, matchedId);
-      cache.set(normalized, matchedId);
-      continue;
-    }
-
-    if (cache.has(normalized)) {
-      resolved.set(blockId, cache.get(normalized) ?? null);
-      continue;
-    }
-
-    const resolvedId = await resolveLocationContextId(supabase, userId, normalized);
-    cache.set(normalized, resolvedId);
-    resolved.set(blockId, resolvedId);
-  }
-
-  return resolved;
 }
 
 function TimeInput({ label, value, onChange, helper, ariaLabel, dataTour }: TimeInputProps) {
@@ -455,8 +382,77 @@ const DEFAULT_FORM = {
   end_local: "17:00",
 };
 
+// Keep the header stationary even when an exiting panel in an earlier grid
+// row shrinks by exactly as much as the new panel grows.
+function useTimeBlockAnchor() {
+  const anchor = useRef<{ restore: () => void; release: () => void } | null>(null);
+
+  useLayoutEffect(() => {
+    anchor.current?.restore();
+  });
+  useLayoutEffect(() => () => anchor.current?.release(), []);
+
+  const capture = (blockId: string) => {
+    anchor.current?.release();
+    const card = document.getElementById(`time-block-card-${blockId}`);
+    const page = card?.closest("main");
+    if (!card || !page) return;
+
+    const listeners = new AbortController();
+    let top = card.getBoundingClientRect().top;
+    const previousAnchor = page.style.overflowAnchor;
+    page.style.overflowAnchor = "none";
+    const restore = () => {
+      if (listeners.signal.aborted) return;
+      if (!card.isConnected) return release();
+      const rect = card.getBoundingClientRect();
+      const current = rect.top;
+      const delta = current - top;
+      // Only reveal the first control if it would otherwise be clipped.
+      const control = card.querySelector('[data-tour="selected-time-block-type"]');
+      if (control && card.firstElementChild?.getAttribute("aria-expanded") === "true") {
+        const viewport = window.visualViewport;
+        const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+        const revealedBottom = Math.min(
+          control.getBoundingClientRect().bottom,
+          rect.bottom
+        );
+        const overflow = revealedBottom - delta - bottom;
+        top -= Math.max(0, Math.min(top - (viewport?.offsetTop ?? 0), overflow));
+      }
+      if (Math.abs(current - top) >= 0.5) {
+        window.scrollBy({ top: current - top, behavior: "instant" });
+      }
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(restore);
+    const release = () => {
+      observer?.disconnect();
+      page.style.overflowAnchor = previousAnchor;
+      listeners.abort();
+      anchor.current = null;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !card.contains(event.target) || event.target.closest("input")) {
+        release();
+      }
+    };
+    anchor.current = { restore, release };
+    observer?.observe(page);
+    for (let node: Element | null = card; node; node = node.previousElementSibling) {
+      observer?.observe(node);
+    }
+    const options = { capture: true, passive: true, signal: listeners.signal };
+    window.addEventListener("wheel", release, options);
+    window.addEventListener("touchmove", release, options);
+    window.addEventListener("keydown", release, options);
+    window.addEventListener("pointerdown", onPointerDown, options);
+  };
+
+  return capture;
+}
+
 export default function NewDayTypePage() {
-  const supabase = getSupabaseBrowser();
+  const supabase = getSupabaseBrowser() as unknown as SupabaseClient<Database> | null;
   const router = useRouter();
   const [dayTypePaywallOpen, setDayTypePaywallOpen] = useState(false);
   const [timeBlockPaywallOpen, setTimeBlockPaywallOpen] = useState(false);
@@ -470,8 +466,8 @@ export default function NewDayTypePage() {
   const [selectedDayTypeId, setSelectedDayTypeId] = useState<string | null>(null);
   const [focusedDayKey, setFocusedDayKey] = useState(DEFAULT_DAY_PREVIEW.key);
   const dayPreviewScrollerRef = useRef<HTMLDivElement | null>(null);
-  const dayPreviewScrollSettleTimeoutRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
-  const dayPreviewScrollSyncTimeoutRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
+  const dayPreviewScrollSettleTimeoutRef = useRef<number | null>(null);
+  const dayPreviewScrollSyncTimeoutRef = useRef<number | null>(null);
   const dayPreviewSuppressClickRef = useRef(false);
   const [isCreatingDayType, setIsCreatingDayType] = useState(false);
   const [isEditingExisting, setIsEditingExisting] = useState(false);
@@ -493,39 +489,33 @@ export default function NewDayTypePage() {
   const [editScope, setEditScope] = useState<TimeBlockEditScope>("everywhere");
   const [timeBlockListMode, setTimeBlockListMode] = useState<TimeBlockListMode>("selected-day-type");
   const [attachConflictBlockId, setAttachConflictBlockId] = useState<string | null>(null);
+  const captureBlockPosition = useTimeBlockAnchor();
   const [constraintsTarget, setConstraintsTarget] = useState<TimeBlock | null>(null);
   const [tourEnergyHighlightId, setTourEnergyHighlightId] = useState<string | null>(null);
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [blockEnergy, setBlockEnergy] = useState<Map<string, FlameLevel>>(() => new Map());
-  const [blockLocation, setBlockLocation] = useState<Map<string, LocationContextOption | null>>(
-    () => new Map()
-  );
-  const [blockType, setBlockType] = useState<Map<string, BlockType>>(() => new Map());
-  const [blockAllowAllHabitTypes, setBlockAllowAllHabitTypes] = useState<Map<string, boolean>>(
-    () => new Map()
-  );
-  const [blockAllowAllSkills, setBlockAllowAllSkills] = useState<Map<string, boolean>>(
-    () => new Map()
-  );
-  const [blockAllowAllAreas, setBlockAllowAllAreas] = useState<Map<string, boolean>>(
-    () => new Map()
-  );
-  const [blockAllowAllMonuments, setBlockAllowAllMonuments] = useState<Map<string, boolean>>(
-    () => new Map()
-  );
-  const [blockAllowedHabitTypes, setBlockAllowedHabitTypes] = useState<Map<string, Set<string>>>(
-    () => new Map()
-  );
-  const [blockAllowedSkillIds, setBlockAllowedSkillIds] = useState<Map<string, Set<string>>>(
-    () => new Map()
-  );
-  const [blockAllowedAreaIds, setBlockAllowedAreaIds] = useState<Map<string, Set<string>>>(
-    () => new Map()
-  );
-  const [blockAllowedMonumentIds, setBlockAllowedMonumentIds] = useState<Map<string, Set<string>>>(
-    () => new Map()
-  );
+  const [constraints, setConstraints] = useState(() => new Map<string, BlockConstraints>());
+  const [linksLoaded, setLinksLoaded] = useState(!supabase);
+  const [constraintError, setConstraintError] = useState(false);
+  const [writes] = useState(() => createConstraintQueue(setConstraintError));
+
+  useEffect(() => {
+    const flush = () => { void writes.flush(); };
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!writes.dirty) return;
+      flush();
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("beforeunload", beforeUnload);
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [writes]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [monuments, setMonuments] = useState<Monument[]>([]);
@@ -594,7 +584,7 @@ export default function NewDayTypePage() {
     return groups;
   }, [filteredSkills, skillCategories, categoryLookup]);
 
-  const FLAME_LEVELS = ENERGY.LIST as FlameLevel[];
+  const FLAME_LEVELS: readonly FlameLevel[] = ENERGY.LIST;
   const isEditingBlock = Boolean(editingBlockId);
   const hasBlocks = timeBlocks.length > 0;
   const { options: locationOptions, loading: loadingLocations } = useLocationContexts();
@@ -639,14 +629,7 @@ export default function NewDayTypePage() {
     };
 
     prune(setBlockEnergy);
-    prune(setBlockLocation);
-    prune(setBlockType);
-    prune(setBlockAllowAllHabitTypes);
-    prune(setBlockAllowAllSkills);
-    prune(setBlockAllowAllMonuments);
-    prune(setBlockAllowedHabitTypes);
-    prune(setBlockAllowedSkillIds);
-    prune(setBlockAllowedMonumentIds);
+    prune(setConstraints);
   };
 
   const removeCompositeStateEntryForDayTypeBlock = (dayTypeId: string, blockId: string) => {
@@ -662,17 +645,10 @@ export default function NewDayTypePage() {
     };
 
     prune(setBlockEnergy);
-    prune(setBlockLocation);
-    prune(setBlockType);
-    prune(setBlockAllowAllHabitTypes);
-    prune(setBlockAllowAllSkills);
-    prune(setBlockAllowAllMonuments);
-    prune(setBlockAllowedHabitTypes);
-    prune(setBlockAllowedSkillIds);
-    prune(setBlockAllowedMonumentIds);
+    prune(setConstraints);
   };
 
-  const rekeyDayTypeBlockState = (
+  const rekeyDayTypeBlockState = useCallback((
     fromDayTypeId: string | null | undefined,
     toDayTypeId: string,
     blockIds: string[]
@@ -691,7 +667,6 @@ export default function NewDayTypePage() {
 
     const moveEntries = <T,>(
       setter: (updater: (prev: Map<string, T>) => Map<string, T>) => void,
-      cloneFn?: (value: T) => T
     ) => {
       setter((prev) => {
         const next = new Map(prev);
@@ -699,24 +674,15 @@ export default function NewDayTypePage() {
           const value = prev.get(fromKey);
           next.delete(fromKey);
           if (value === undefined) return;
-          next.set(toKey, cloneFn ? cloneFn(value) : value);
+          next.set(toKey, value);
         });
         return next;
       });
     };
 
     moveEntries(setBlockEnergy);
-    moveEntries(setBlockLocation, (value) =>
-      value ? { ...value } : (value as LocationContextOption | null)
-    );
-    moveEntries(setBlockType);
-    moveEntries(setBlockAllowAllHabitTypes);
-    moveEntries(setBlockAllowAllSkills);
-    moveEntries(setBlockAllowAllMonuments);
-    moveEntries(setBlockAllowedHabitTypes, (value) => new Set(value));
-    moveEntries(setBlockAllowedSkillIds, (value) => new Set(value));
-    moveEntries(setBlockAllowedMonumentIds, (value) => new Set(value));
-  };
+    moveEntries(setConstraints);
+  }, []);
 
   const moveDayTypeBlockStateKey = (
     dayTypeId: string | null | undefined,
@@ -729,30 +695,20 @@ export default function NewDayTypePage() {
 
     const moveEntry = <T,>(
       setter: (updater: (prev: Map<string, T>) => Map<string, T>) => void,
-      cloneFn?: (value: T) => T
     ) => {
       setter((prev) => {
         const next = new Map(prev);
         const value = prev.get(fromKey);
         next.delete(fromKey);
         if (value !== undefined) {
-          next.set(toKey, cloneFn ? cloneFn(value) : value);
+          next.set(toKey, value);
         }
         return next;
       });
     };
 
     moveEntry(setBlockEnergy);
-    moveEntry(setBlockLocation, (value) =>
-      value ? { ...value } : (value as LocationContextOption | null)
-    );
-    moveEntry(setBlockType);
-    moveEntry(setBlockAllowAllHabitTypes);
-    moveEntry(setBlockAllowAllSkills);
-    moveEntry(setBlockAllowAllMonuments);
-    moveEntry(setBlockAllowedHabitTypes, (value) => new Set(value));
-    moveEntry(setBlockAllowedSkillIds, (value) => new Set(value));
-    moveEntry(setBlockAllowedMonumentIds, (value) => new Set(value));
+    moveEntry(setConstraints);
   };
 
   const ensureDayTypeBlockSettings = (
@@ -768,54 +724,9 @@ export default function NewDayTypePage() {
       next.set(stateKey, defaultEnergy);
       return next;
     });
-    setBlockLocation((prev) => {
-      if (prev.has(stateKey)) return prev;
-      const next = new Map(prev);
-      next.set(stateKey, null);
-      return next;
-    });
-    setBlockType((prev) => {
-      if (prev.has(stateKey)) return prev;
-      const next = new Map(prev);
-      next.set(stateKey, "FOCUS");
-      return next;
-    });
-    setBlockAllowAllHabitTypes((prev) => {
-      if (prev.has(stateKey)) return prev;
-      const next = new Map(prev);
-      next.set(stateKey, true);
-      return next;
-    });
-    setBlockAllowAllSkills((prev) => {
-      if (prev.has(stateKey)) return prev;
-      const next = new Map(prev);
-      next.set(stateKey, true);
-      return next;
-    });
-    setBlockAllowAllMonuments((prev) => {
-      if (prev.has(stateKey)) return prev;
-      const next = new Map(prev);
-      next.set(stateKey, true);
-      return next;
-    });
-    setBlockAllowedHabitTypes((prev) => {
-      if (prev.has(stateKey)) return prev;
-      const next = new Map(prev);
-      next.set(stateKey, new Set());
-      return next;
-    });
-    setBlockAllowedSkillIds((prev) => {
-      if (prev.has(stateKey)) return prev;
-      const next = new Map(prev);
-      next.set(stateKey, new Set());
-      return next;
-    });
-    setBlockAllowedMonumentIds((prev) => {
-      if (prev.has(stateKey)) return prev;
-      const next = new Map(prev);
-      next.set(stateKey, new Set());
-      return next;
-    });
+    setConstraints((prev) =>
+      prev.has(stateKey) ? prev : new Map(prev).set(stateKey, defaultConstraints)
+    );
   };
 
   const emitTimeBlockSavedEvent = () => {
@@ -864,14 +775,7 @@ export default function NewDayTypePage() {
     };
 
     pruneMap(setBlockEnergy);
-    pruneMap(setBlockLocation);
-    pruneMap(setBlockType);
-    pruneMap(setBlockAllowAllHabitTypes);
-    pruneMap(setBlockAllowAllSkills);
-    pruneMap(setBlockAllowAllMonuments);
-    pruneMap(setBlockAllowedHabitTypes);
-    pruneMap(setBlockAllowedSkillIds);
-    pruneMap(setBlockAllowedMonumentIds);
+    pruneMap(setConstraints);
   }, []);
 
   const getNextEnergyLevel = (current: FlameLevel): FlameLevel => {
@@ -934,45 +838,6 @@ export default function NewDayTypePage() {
     if (error) throw error;
     return count ?? 0;
   };
-
-  const updateLocationForBlock = (
-    blockId: string,
-    option: LocationContextOption | null,
-    dayTypeId: string | null | undefined = selectedDayTypeId
-  ) => {
-    const stateKey = getDayTypeBlockStateKey(dayTypeId, blockId);
-    if (!stateKey) return;
-    setBlockLocation((prev) => {
-      const next = new Map(prev);
-      next.set(stateKey, option);
-      return next;
-    });
-  };
-
-  const syncResolvedLocations = useCallback(
-    (dayTypeId: string | null | undefined, blockIds: string[], resolved: Map<string, string | null>) => {
-      if (!dayTypeId) return;
-      setBlockLocation((prev) => {
-        const next = new Map(prev);
-        blockIds.forEach((id) => {
-          const resolvedId = resolved.get(id);
-          if (!resolvedId) return;
-          const stateKey = getDayTypeBlockStateKey(dayTypeId, id);
-          if (!stateKey) return;
-          const current = prev.get(stateKey);
-          const value = normalizeLocationValue(current?.value ?? current?.label ?? null) ?? "";
-          const label = current?.label ?? current?.value ?? value;
-          next.set(stateKey, {
-            id: resolvedId,
-            value: value || resolvedId,
-            label: label || resolvedId,
-          });
-        });
-        return next;
-      });
-    },
-    []
-  );
 
   const makeId = () =>
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -1125,7 +990,7 @@ export default function NewDayTypePage() {
     }
   }, [supabase]);
 
-  const loadDayTypeBlockLinks = useCallback(async () => {
+  const loadDayTypeBlockLinks = useCallback(async (signal: AbortSignal) => {
     try {
       if (!supabase) {
         setDayTypeBlockMap(new Map());
@@ -1147,190 +1012,35 @@ export default function NewDayTypePage() {
       if (fetchError) throw fetchError;
       const next = new Map<string, Set<string>>();
       const energyMap = new Map<string, FlameLevel>();
-      const locationMap = new Map<string, LocationContextOption | null>();
-      const typeMap = new Map<string, BlockType>();
-      const allowHabitMap = new Map<string, boolean>();
-      const allowSkillMap = new Map<string, boolean>();
-      const allowAreaMap = new Map<string, boolean>();
-      const allowMonumentMap = new Map<string, boolean>();
-      const allowedHabitMap = new Map<string, Set<string>>();
-      const allowedSkillMap = new Map<string, Set<string>>();
-      const allowedAreaMap = new Map<string, Set<string>>();
-      const allowedMonumentMap = new Map<string, Set<string>>();
-      const dttbToStateInfo = new Map<string, { blockId: string; stateKey: string }>();
-      (data as DayTypeBlockLink[] | null)?.forEach((row) => {
+      const loaded = new Map<string, BlockConstraints>();
+      const links = data ?? [];
+      const byLink = await readConstraints(supabase, links);
+      if (signal.aborted) return;
+      links.forEach((row) => {
         if (!row.day_type_id || !row.time_block_id) return;
         const stateKey = getDayTypeBlockStateKey(row.day_type_id, row.time_block_id);
         if (!stateKey) return;
-        if (row.id) {
-          dttbToStateInfo.set(row.id, {
-            blockId: row.time_block_id,
-            stateKey,
-          });
-        }
+
         const existing = next.get(row.day_type_id) ?? new Set<string>();
         existing.add(row.time_block_id);
         next.set(row.day_type_id, existing);
         const level = (row.energy as FlameLevel | undefined) ?? "NO";
         energyMap.set(stateKey, level);
-        const type = (row.block_type as BlockType | undefined) ?? "FOCUS";
-        typeMap.set(stateKey, type);
-        allowHabitMap.set(stateKey, row.allow_all_habit_types !== false);
-        allowSkillMap.set(stateKey, row.allow_all_skills !== false);
-        allowAreaMap.set(stateKey, row.allow_all_areas !== false);
-        allowMonumentMap.set(stateKey, row.allow_all_monuments !== false);
-        if (row.location_context_id) {
-          const locationContext = (
-            row as {
-              location_context?: { value?: string | null; label?: string | null };
-            }
-          )?.location_context;
-          const value =
-            typeof locationContext?.value === "string"
-              ? locationContext.value.trim().toUpperCase()
-              : null;
-          const label =
-            typeof locationContext?.label === "string" ? locationContext.label.trim() : value;
-          locationMap.set(stateKey, {
-            id: row.location_context_id,
-            value: value ?? row.location_context_id,
-            label: label ?? row.location_context_id,
-          });
-        } else {
-          locationMap.set(stateKey, null);
-        }
+        const settings = byLink.get(row.id);
+        if (settings) loaded.set(stateKey, settings);
       });
-      const dttbIds = Array.from(dttbToStateInfo.keys());
-      if (dttbIds.length > 0) {
-        const [habitWhitelist, skillWhitelist, areaWhitelist, monumentWhitelist] = await Promise.all([
-          supabase
-            .from("day_type_time_block_allowed_habit_types")
-            .select("day_type_time_block_id, habit_type")
-            .in("day_type_time_block_id", dttbIds),
-          supabase
-            .from("day_type_time_block_allowed_skills")
-            .select("day_type_time_block_id, skill_id")
-            .in("day_type_time_block_id", dttbIds),
-          supabase
-            .from("day_type_time_block_allowed_areas")
-            .select("day_type_time_block_id, area_id")
-            .in("day_type_time_block_id", dttbIds),
-          supabase
-            .from("day_type_time_block_allowed_monuments")
-            .select("day_type_time_block_id, monument_id")
-            .in("day_type_time_block_id", dttbIds),
-        ]);
-        if (habitWhitelist.error) throw habitWhitelist.error;
-        if (skillWhitelist.error) throw skillWhitelist.error;
-        if (areaWhitelist.error) throw areaWhitelist.error;
-        if (monumentWhitelist.error) throw monumentWhitelist.error;
-
-        (habitWhitelist.data ?? []).forEach((row) => {
-          const info = row.day_type_time_block_id
-            ? dttbToStateInfo.get(row.day_type_time_block_id)
-            : null;
-          const stateKey = info?.stateKey;
-          const normalized = normalizeHabitTypeValue(
-            (row as { habit_type?: string | null })?.habit_type ?? null
-          );
-          if (!stateKey || !normalized) return;
-          const existing = allowedHabitMap.get(stateKey) ?? new Set<string>();
-          existing.add(normalized);
-          allowedHabitMap.set(stateKey, existing);
-        });
-        (skillWhitelist.data ?? []).forEach((row) => {
-          const info = row.day_type_time_block_id
-            ? dttbToStateInfo.get(row.day_type_time_block_id)
-            : null;
-          const stateKey = info?.stateKey;
-          const skillId = (row as { skill_id?: string | null })?.skill_id?.trim();
-          if (!stateKey || !skillId) return;
-          const existing = allowedSkillMap.get(stateKey) ?? new Set<string>();
-          existing.add(skillId);
-          allowedSkillMap.set(stateKey, existing);
-        });
-        (areaWhitelist.data ?? []).forEach((row) => {
-          const info = row.day_type_time_block_id
-            ? dttbToStateInfo.get(row.day_type_time_block_id)
-            : null;
-          const stateKey = info?.stateKey;
-          const areaId = (row as { area_id?: string | null })?.area_id?.trim();
-          if (!stateKey || !areaId) return;
-          const existing = allowedAreaMap.get(stateKey) ?? new Set<string>();
-          existing.add(areaId);
-          allowedAreaMap.set(stateKey, existing);
-        });
-        (monumentWhitelist.data ?? []).forEach((row) => {
-          const info = row.day_type_time_block_id
-            ? dttbToStateInfo.get(row.day_type_time_block_id)
-            : null;
-          const stateKey = info?.stateKey;
-          const monumentId = (row as { monument_id?: string | null })?.monument_id?.trim();
-          if (!stateKey || !monumentId) return;
-          const existing = allowedMonumentMap.get(stateKey) ?? new Set<string>();
-          existing.add(monumentId);
-          allowedMonumentMap.set(stateKey, existing);
-        });
-      }
       setBlockEnergy((prev) => {
         const merged = new Map(prev);
         energyMap.forEach((level, id) => merged.set(id, level));
         return merged;
       });
-      setBlockLocation((prev) => {
-        const merged = new Map(prev);
-        locationMap.forEach((option, id) => merged.set(id, option));
-        return merged;
-      });
-      setBlockType((prev) => {
-        const merged = new Map(prev);
-        typeMap.forEach((type, id) => merged.set(id, type));
-        return merged;
-      });
-      setBlockAllowAllHabitTypes((prev) => {
-        const merged = new Map(prev);
-        allowHabitMap.forEach((value, id) => merged.set(id, value));
-        return merged;
-      });
-      setBlockAllowAllSkills((prev) => {
-        const merged = new Map(prev);
-        allowSkillMap.forEach((value, id) => merged.set(id, value));
-        return merged;
-      });
-      setBlockAllowAllAreas((prev) => {
-        const merged = new Map(prev);
-        allowAreaMap.forEach((value, id) => merged.set(id, value));
-        return merged;
-      });
-      setBlockAllowAllMonuments((prev) => {
-        const merged = new Map(prev);
-        allowMonumentMap.forEach((value, id) => merged.set(id, value));
-        return merged;
-      });
-      setBlockAllowedHabitTypes((prev) => {
-        const merged = new Map(prev);
-        allowedHabitMap.forEach((value, id) => merged.set(id, new Set(value)));
-        return merged;
-      });
-      setBlockAllowedSkillIds((prev) => {
-        const merged = new Map(prev);
-        allowedSkillMap.forEach((value, id) => merged.set(id, new Set(value)));
-        return merged;
-      });
-      setBlockAllowedAreaIds((prev) => {
-        const merged = new Map(prev);
-        allowedAreaMap.forEach((value, id) => merged.set(id, new Set(value)));
-        return merged;
-      });
-      setBlockAllowedMonumentIds((prev) => {
-        const merged = new Map(prev);
-        allowedMonumentMap.forEach((value, id) => merged.set(id, new Set(value)));
-        return merged;
-      });
+      setConstraints((prev) => new Map([...prev, ...loaded]));
       setDayTypeBlockMap(next);
+      setLinksLoaded(true);
     } catch (err) {
+      if (signal.aborted) return;
       console.error(err);
-      setDayTypeBlockMap(new Map());
+      setError("Unable to load block constraints. Reload to try again.");
     }
   }, [supabase]);
 
@@ -1384,8 +1094,10 @@ export default function NewDayTypePage() {
   useEffect(() => {
     void loadBlocks();
     void loadDayTypes();
-    void loadDayTypeBlockLinks();
+    const controller = new AbortController();
+    void loadDayTypeBlockLinks(controller.signal);
     void loadConstraintOptions();
+    return () => controller.abort();
   }, [loadBlocks, loadDayTypes, loadDayTypeBlockLinks, loadConstraintOptions]);
 
   const dayOwnership = useMemo(() => {
@@ -1513,7 +1225,9 @@ export default function NewDayTypePage() {
     setAttachConflictBlockId(null);
   }, [focusedDayKey, selectedDayTypeId]);
 
-  const startCreateDayType = useCallback((dayKey = focusedDayKey) => {
+  const startCreateDayType = useCallback(async (dayKey = focusedDayKey) => {
+    if (writes.dirty && !(await writes.flush())) return;
+    setFocusedDayKey(dayKey);
     setIsCreatingDayType(true);
     setTimeBlockListMode("all-blocks");
     setSelectedDayTypeId(makeId());
@@ -1534,15 +1248,7 @@ export default function NewDayTypePage() {
     setConstraintsTarget(null);
     setConfirmingDeleteId(null);
     setMenuOpenId(null);
-  }, [focusedDayKey]);
-
-  const startCreateDayTypeForWeekday = useCallback(
-    (dayKey: string) => {
-      setFocusedDayKey(dayKey);
-      startCreateDayType(dayKey);
-    },
-    [startCreateDayType]
-  );
+  }, [focusedDayKey, writes]);
 
   const availableDayKeys = useMemo(
     () =>
@@ -1595,7 +1301,8 @@ export default function NewDayTypePage() {
     [dayTypeBlockMap, dayTypes, timeBlocks]
   );
 
-  const resetDayTypeCreateForm = useCallback(() => {
+  const resetDayTypeCreateForm = useCallback(async () => {
+    if (writes.dirty && !(await writes.flush())) return;
     setIsCreatingDayType(false);
     setIsEditingExisting(false);
     setSelectedDayTypeId(null);
@@ -1612,9 +1319,40 @@ export default function NewDayTypePage() {
     setConstraintsTarget(null);
     setConfirmingDeleteId(null);
     setMenuOpenId(null);
-  }, []);
+  }, [writes]);
+
+  const saveDraftBlocks = useCallback(async (dayTypeId: string, userId: string) => {
+    if (!supabase) return;
+    const blockIds = Array.from(selectedIds);
+    if (blockIds.length > 0) {
+      const payload = await Promise.all(blockIds.map(async (id) => {
+        const stateKey = getDayTypeBlockStateKey(selectedDayTypeId, id);
+        const energy = stateKey ? blockEnergy.get(stateKey) ?? "NO" : "NO";
+        return {
+          user_id: userId,
+          day_type_id: dayTypeId,
+          time_block_id: id,
+          energy,
+          ...await constraintColumns(supabase, userId, constraints.get(stateKey) ?? defaultConstraints, selectableLocations),
+        };
+      }));
+
+      const { data: linksInserted, error: linkError } = await supabase
+        .from("day_type_time_blocks")
+        .insert(payload)
+        .select("id,time_block_id");
+      if (linkError) throw linkError;
+
+      for (const link of linksInserted ?? []) {
+        const key = getDayTypeBlockStateKey(selectedDayTypeId, link.time_block_id);
+        await syncWhitelists(supabase, userId, link.id, constraints.get(key) ?? defaultConstraints, true);
+      }
+      rekeyDayTypeBlockState(selectedDayTypeId, dayTypeId, blockIds);
+    }
+  }, [blockEnergy, constraints, rekeyDayTypeBlockState, selectableLocations, selectedDayTypeId, selectedIds, supabase]);
 
   const handleSubmitDayType = useCallback(async () => {
+    if (writes.dirty && !(await writes.flush())) return;
     setDayTypeCreateError(null);
     setSaveMessage(null);
 
@@ -1667,6 +1405,7 @@ export default function NewDayTypePage() {
         if (insertError) throw insertError;
 
         created = normalizeDayTypeRow(inserted as DayType);
+        if (!isEditingExisting) await saveDraftBlocks(created.id, user.id);
 
         if (shouldAssignWeekdays) {
           const conflictingDefaults = dayTypes.filter(
@@ -1715,7 +1454,7 @@ export default function NewDayTypePage() {
       );
       setDayTypeBlockMap((prev) => {
         const next = new Map(prev);
-        next.set(created.id, new Set());
+        next.set(created.id, new Set(isEditingExisting ? [] : selectedIds));
         return next;
       });
 
@@ -1723,7 +1462,7 @@ export default function NewDayTypePage() {
         setFocusedDayKey(selectedDayKeys[0]);
       }
       setSelectedDayTypeId(created.id);
-      setSelectedIds(new Set());
+      if (isEditingExisting) setSelectedIds(new Set());
       setDayTypeName(created.name);
       setIsDefault(created.is_default);
       setSchedulerMode(created.scheduler_mode ?? "REGULAR");
@@ -1762,6 +1501,10 @@ export default function NewDayTypePage() {
       setSaving(false);
     }
   }, [
+    writes,
+    isEditingExisting,
+    selectedIds,
+    saveDraftBlocks,
     dayTypeName,
     dayTypes,
     resetDayTypeCreateForm,
@@ -1779,6 +1522,7 @@ export default function NewDayTypePage() {
 
   const handleResetWeekdayDayType = useCallback(
     async (dayKey: string) => {
+      if (writes.dirty && !(await writes.flush())) return;
       const dayIndex = DAY_KEY_TO_INDEX[dayKey];
       if (typeof dayIndex !== "number") return;
 
@@ -1906,11 +1650,12 @@ export default function NewDayTypePage() {
         setSavingWeekdayKey(null);
       }
     },
-    [dayTypes, loadDayTypeSelection, supabase]
+    [dayTypes, loadDayTypeSelection, supabase, writes]
   );
 
   const handleAssignWeekdayDayType = useCallback(
     async (dayKey: string, nextDayTypeId: string) => {
+      if (writes.dirty && !(await writes.flush())) return;
       const dayIndex = DAY_KEY_TO_INDEX[dayKey];
       if (typeof dayIndex !== "number") return;
 
@@ -1995,7 +1740,7 @@ export default function NewDayTypePage() {
         setSavingWeekdayKey(null);
       }
     },
-    [dayTypes, loadDayTypeSelection, supabase]
+    [dayTypes, loadDayTypeSelection, supabase, writes]
   );
 
   const handleSubmitBlock = async () => {
@@ -2030,6 +1775,7 @@ export default function NewDayTypePage() {
     }
     setSavingBlock(true);
     try {
+      if (!(await writes.flush())) return;
       if (isEditingBlock && editingBlockId) {
         const optimisticUpdated: TimeBlock = {
           id: editingBlockId,
@@ -2039,6 +1785,14 @@ export default function NewDayTypePage() {
           day_type_id: timeBlocks.find((block) => block.id === editingBlockId)?.day_type_id ?? null,
         };
 
+        const original = timeBlocks.find((block) => block.id === editingBlockId);
+        if (original && normalizeLabel(original.label) === label &&
+            normalizeTimeLabel(original.start_local) === optimisticUpdated.start_local &&
+            normalizeTimeLabel(original.end_local) === optimisticUpdated.end_local) {
+          resetBlockForm();
+          emitTimeBlockSavedEvent();
+          return;
+        }
         const shouldUpdateOnlyDayType =
           editingBlockContext?.mode === "selected-day-type" && editScope === "only-day-type";
         const selectedEditDayTypeId =
@@ -2382,11 +2136,11 @@ export default function NewDayTypePage() {
     }
   };
 
-  const beginEditBlock = (
+  const beginEditBlock = async (
     block: TimeBlock,
-    context: TimeBlockEditContext = { mode: "all-blocks", sourceBlockId: block.id },
-    options?: { openConstraints?: boolean }
+    context: TimeBlockEditContext = { mode: "all-blocks", sourceBlockId: block.id }
   ) => {
+    if (writes.dirty && !(await writes.flush())) return;
     setEditingBlockId(block.id);
     setEditingBlockContext(context);
     setEditScope(context.mode === "selected-day-type" ? "only-day-type" : "everywhere");
@@ -2397,11 +2151,12 @@ export default function NewDayTypePage() {
     });
     setCreateError(null);
     setConfirmingDeleteId(null);
-    setConstraintsTarget(options?.openConstraints ? block : null);
-    setShowCreateForm(true);
+    setConstraintsTarget(null);
+    setShowCreateForm(!isCreatingDayType);
   };
 
   const handleDeleteBlock = async (id: string) => {
+    if (writes.dirty && !(await writes.flush())) return;
     setDeletingId(id);
     setCreateError(null);
     try {
@@ -2495,7 +2250,7 @@ export default function NewDayTypePage() {
     unlinkLocally();
 
     try {
-      if (supabase) {
+      if (supabase && (!isCreatingDayType || isEditingExisting)) {
         const {
           data: { user },
         } = await supabase.auth.getUser();
@@ -2530,6 +2285,7 @@ export default function NewDayTypePage() {
 
   const handleToggleBlockForSelectedDayType = async (block: TimeBlock, nextChecked: boolean) => {
     setCreateError(null);
+    if (!(await writes.flush())) return;
     setSaveMessage(null);
 
     if (!selectedDayTypeId) return;
@@ -2573,37 +2329,19 @@ export default function NewDayTypePage() {
       });
       ensureDayTypeBlockSettings(block.id, dayTypeId, DEFAULT_WEEKDAY_LINK_ENERGY);
     };
-    const unlinkLocally = () => {
-      setDayTypeBlockMap((prev) => {
-        const next = new Map(prev);
-        const ids = new Set(next.get(dayTypeId) ?? []);
-        ids.delete(block.id);
-        next.set(dayTypeId, ids);
-        return next;
-      });
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        next.delete(block.id);
-        return next;
-      });
-      removeCompositeStateEntryForDayTypeBlock(dayTypeId, block.id);
-    };
-
-    linkLocally();
-
     try {
-      if (supabase) {
+      if (supabase && (!isCreatingDayType || isEditingExisting)) {
         const {
           data: { user },
         } = await supabase.auth.getUser();
         if (!user) {
-          unlinkLocally();
           setCreateError("You must be signed in to update a Day Type.");
           return;
         }
 
         const stateKey = getDayTypeBlockStateKey(dayTypeId, block.id);
-        const { error: upsertError } = await supabase
+        const settings = constraints.get(stateKey) ?? defaultConstraints;
+        const { data: link, error: upsertError } = await supabase
           .from("day_type_time_blocks")
           .upsert(
             {
@@ -2611,64 +2349,50 @@ export default function NewDayTypePage() {
               day_type_id: dayTypeId,
               time_block_id: block.id,
               energy: stateKey ? blockEnergy.get(stateKey) ?? DEFAULT_WEEKDAY_LINK_ENERGY : DEFAULT_WEEKDAY_LINK_ENERGY,
-              block_type: stateKey ? blockType.get(stateKey) ?? "FOCUS" : "FOCUS",
-              location_context_id: null,
-              allow_all_habit_types: stateKey ? blockAllowAllHabitTypes.get(stateKey) ?? true : true,
-              allow_all_skills: stateKey ? blockAllowAllSkills.get(stateKey) ?? true : true,
-              allow_all_areas: stateKey ? blockAllowAllAreas.get(stateKey) ?? true : true,
-              allow_all_monuments: stateKey ? blockAllowAllMonuments.get(stateKey) ?? true : true,
+              ...await constraintColumns(supabase, user.id, settings, selectableLocations),
             },
             { onConflict: "day_type_id,time_block_id" }
-          );
+          ).select("id").single();
         if (upsertError) throw upsertError;
+        await syncWhitelists(supabase, user.id, link.id, settings);
       }
+      linkLocally();
     } catch (err) {
       console.error(err);
-      unlinkLocally();
+
       setCreateError("Unable to add this block to the selected Day Type.");
     }
   };
 
   const handleConstraintsClick = useCallback(
-    (block: TimeBlock) => {
+    async (block: TimeBlock) => {
+      if (writes.dirty && !(await writes.flush())) return;
       setConstraintsTarget(block);
       setConfirmingDeleteId(null);
       setMenuOpenId(null);
       emitConstraintsOpenedEvent();
     },
-    [emitConstraintsOpenedEvent]
+    [emitConstraintsOpenedEvent, writes]
   );
 
-  const openTimeBlockCard = (block: TimeBlock, dayTypeId: string | null | undefined) => {
-    const selectedContext =
-      timeBlockListMode === "selected-day-type" && dayTypeId
-        ? ({
-            mode: "selected-day-type",
-            dayTypeId,
-            sourceBlockId: block.id,
-          } as TimeBlockEditContext)
-        : ({
-            mode: "all-blocks",
-            sourceBlockId: block.id,
-          } as TimeBlockEditContext);
-
-    if (selectedContext.mode === "selected-day-type") {
-      ensureDayTypeBlockSettings(block.id, selectedContext.dayTypeId);
-    }
-
-    setConfirmingDeleteId(null);
-    beginEditBlock(block, selectedContext, { openConstraints: true });
+  const toggleTimeBlockCard = async (
+    block: TimeBlock,
+    context: TimeBlockEditContext,
+    expandOnly = false
+  ) => {
+    captureBlockPosition(block.id);
     setMenuOpenId(null);
-    emitConstraintsOpenedEvent();
-  };
-
-  const toggleTimeBlockCard = (block: TimeBlock, dayTypeId: string | null | undefined) => {
+    if (writes.dirty && !(await writes.flush())) return;
+    setConfirmingDeleteId(null);
     if (constraintsTarget?.id === block.id) {
-      setConstraintsTarget(null);
+      if (!expandOnly) setConstraintsTarget(null);
       return;
     }
-
-    openTimeBlockCard(block, dayTypeId);
+    if (context.mode === "selected-day-type") {
+      ensureDayTypeBlockSettings(block.id, context.dayTypeId);
+    }
+    setConstraintsTarget(block);
+    emitConstraintsOpenedEvent();
   };
 
   useEffect(() => {
@@ -2769,7 +2493,8 @@ export default function NewDayTypePage() {
   }, [hasCreateOverlapConflict]);
 
   const handleFocusWeekday = useCallback(
-    (dayKey: string) => {
+    async (dayKey: string) => {
+      if (writes.dirty && !(await writes.flush())) return;
       setFocusedDayKey(dayKey);
       setSaveMessage(null);
       if (isCreatingDayType) {
@@ -2788,6 +2513,7 @@ export default function NewDayTypePage() {
       }
     },
     [
+      writes,
       dayTypes,
       isCreatingDayType,
       isDefault,
@@ -2872,14 +2598,15 @@ export default function NewDayTypePage() {
     };
   }, []);
 
-  const startCreateWindowBlock = useCallback(() => {
+  const startCreateWindowBlock = useCallback(async () => {
+    if (writes.dirty && !(await writes.flush())) return;
     setIsCreatingDayType(false);
     setIsEditingExisting(false);
     setDayTypeCreateError(null);
     setSaveMessage(null);
     startCreateBlock();
     emitTimeBlockCreateOpenedEvent();
-  }, [emitTimeBlockCreateOpenedEvent, startCreateBlock]);
+  }, [emitTimeBlockCreateOpenedEvent, startCreateBlock, writes]);
 
   const dayPreviewItems = useMemo(
     () =>
@@ -2899,19 +2626,16 @@ export default function NewDayTypePage() {
         const blocks = sourceBlocks
           .map((block) => {
             const stateKey = getDayTypeBlockStateKey(sourceDayTypeId, block.id);
-            const allowAllSkills = stateKey ? blockAllowAllSkills.get(stateKey) ?? true : true;
-            const allowAllMonuments = stateKey ? blockAllowAllMonuments.get(stateKey) ?? true : true;
-            const allowedHabitTypes = stateKey ? blockAllowedHabitTypes.get(stateKey) : undefined;
-            const allowsChores = allowedHabitTypes?.has("CHORE") ?? false;
-            const blockTypeValue = stateKey ? blockType.get(stateKey) ?? "FOCUS" : "FOCUS";
+            const settings = constraints.get(stateKey) ?? defaultConstraints;
+            const allowsChores = settings.habits?.has("CHORE") ?? false;
 
             return {
               id: block.id,
               label: block.label,
               start_local: block.start_local,
               end_local: block.end_local,
-              blockType: blockTypeValue,
-              hasConstraints: !allowAllSkills || !allowAllMonuments || allowsChores,
+              blockType: settings.type,
+              hasConstraints: settings.skills !== null || settings.monuments !== null || allowsChores,
             };
           })
           .filter((entry) => entry.start_local && entry.end_local);
@@ -2922,9 +2646,9 @@ export default function NewDayTypePage() {
           proposedAttachConflictBlock && isFocused && sourceDayTypeId === selectedDayTypeId
         );
         const previewBlocks = [...blocks];
-        if (includesProposedBlock) {
+        if (includesProposedBlock && proposedCreateBlock) {
           previewBlocks.push({
-            id: proposedCreateBlock?.id,
+            id: proposedCreateBlock.id,
             label: proposedCreateBlock?.label,
             start_local: proposedCreateBlock?.start_local ?? "",
             end_local: proposedCreateBlock?.end_local ?? "",
@@ -2932,9 +2656,9 @@ export default function NewDayTypePage() {
             hasConstraints: false,
           });
         }
-        if (includesAttachConflictBlock) {
+        if (includesAttachConflictBlock && proposedAttachConflictBlock) {
           previewBlocks.push({
-            id: proposedAttachConflictBlock?.id,
+            id: proposedAttachConflictBlock.id,
             label: proposedAttachConflictBlock?.label,
             start_local: proposedAttachConflictBlock?.start_local ?? "",
             end_local: proposedAttachConflictBlock?.end_local ?? "",
@@ -2959,10 +2683,7 @@ export default function NewDayTypePage() {
         };
       }),
     [
-      blockAllowAllMonuments,
-      blockAllowAllSkills,
-      blockAllowedHabitTypes,
-      blockType,
+      constraints,
       createOverlapConflicts,
       dayOwnership,
       dayTypes,
@@ -3014,6 +2735,7 @@ export default function NewDayTypePage() {
 
   const handleSaveDayType = useCallback(async () => {
     if (!canSaveDayType) return;
+    if (writes.dirty && !(await writes.flush())) return;
     console.info("[DAY_TYPE_SAVE_START]", {
       isCreatingDayType,
       isEditingExisting,
@@ -3040,134 +2762,6 @@ export default function NewDayTypePage() {
       }
 
       const name = dayTypeName.trim();
-
-      const insertWhitelists = async (
-        links: Array<{ id?: string | null; time_block_id?: string | null }>,
-        dayTypeId: string | null | undefined
-      ) => {
-        const linkMap = new Map<string, string>();
-        links.forEach((row) => {
-          const linkId = (row.id ?? "").trim();
-          const blockId = (row.time_block_id ?? "").trim();
-          if (linkId && blockId) {
-            linkMap.set(blockId, linkId);
-          }
-        });
-
-        if (linkMap.size === 0) return;
-        if (!dayTypeId) return;
-
-        const habitRows: Array<{
-          user_id: string;
-          day_type_time_block_id: string;
-          habit_type: string;
-        }> = [];
-        const skillRows: Array<{
-          user_id: string;
-          day_type_time_block_id: string;
-          skill_id: string;
-        }> = [];
-        const areaRows: Array<{
-          user_id: string;
-          day_type_time_block_id: string;
-          area_id: string;
-        }> = [];
-        const monumentRows: Array<{
-          user_id: string;
-          day_type_time_block_id: string;
-          monument_id: string;
-        }> = [];
-
-        linkMap.forEach((linkId, blockId) => {
-          const stateKey = getDayTypeBlockStateKey(dayTypeId, blockId);
-          if (!stateKey) return;
-          const allowHabits = blockAllowAllHabitTypes.get(stateKey) ?? true;
-          const allowSkills = blockAllowAllSkills.get(stateKey) ?? true;
-          const allowAreas = blockAllowAllAreas.get(stateKey) ?? true;
-          const allowMonuments = blockAllowAllMonuments.get(stateKey) ?? true;
-
-          if (!allowHabits) {
-            const allowed = blockAllowedHabitTypes.get(stateKey) ?? new Set<string>();
-            allowed.forEach((habitType) => {
-              const normalized = normalizeHabitTypeValue(habitType);
-              if (normalized) {
-                habitRows.push({
-                  user_id: user.id,
-                  day_type_time_block_id: linkId,
-                  habit_type: normalized,
-                });
-              }
-            });
-          }
-
-          if (!allowSkills) {
-            const allowed = blockAllowedSkillIds.get(stateKey) ?? new Set<string>();
-            allowed.forEach((skillId) => {
-              const normalized = skillId.trim();
-              if (normalized) {
-                skillRows.push({
-                  user_id: user.id,
-                  day_type_time_block_id: linkId,
-                  skill_id: normalized,
-                });
-              }
-            });
-          }
-
-          if (!allowAreas) {
-            const allowed = blockAllowedAreaIds.get(stateKey) ?? new Set<string>();
-            allowed.forEach((areaId) => {
-              const normalized = areaId.trim();
-              if (normalized) {
-                areaRows.push({
-                  user_id: user.id,
-                  day_type_time_block_id: linkId,
-                  area_id: normalized,
-                });
-              }
-            });
-          }
-
-          if (!allowMonuments) {
-            const allowed = blockAllowedMonumentIds.get(stateKey) ?? new Set<string>();
-            allowed.forEach((monumentId) => {
-              const normalized = monumentId.trim();
-              if (normalized) {
-                monumentRows.push({
-                  user_id: user.id,
-                  day_type_time_block_id: linkId,
-                  monument_id: normalized,
-                });
-              }
-            });
-          }
-        });
-
-        if (habitRows.length > 0) {
-          const { error } = await supabase
-            .from("day_type_time_block_allowed_habit_types")
-            .insert(habitRows);
-          if (error) throw error;
-        }
-        if (skillRows.length > 0) {
-          const { error } = await supabase
-            .from("day_type_time_block_allowed_skills")
-            .insert(skillRows);
-          if (error) throw error;
-        }
-        if (areaRows.length > 0) {
-          const { error } = await supabase
-            .from("day_type_time_block_allowed_areas")
-            .insert(areaRows);
-          if (error) throw error;
-        }
-        if (monumentRows.length > 0) {
-          const { error } = await supabase
-            .from("day_type_time_block_allowed_monuments")
-            .insert(monumentRows);
-          if (error) throw error;
-        }
-      };
 
       if (isEditingExisting && selectedDayTypeId) {
         console.info("[DAY_TYPE_SAVE_BRANCH]", {
@@ -3200,12 +2794,7 @@ export default function NewDayTypePage() {
           .eq("day_type_id", selectedDayTypeId);
         if (fetchError) throw fetchError;
 
-        const existingEntries = (existingLinks ?? []).filter(
-          (link): link is { id?: string | null; time_block_id: string } =>
-            Boolean(link.time_block_id)
-        );
-        const existingMap = new Map(existingEntries.map((link) => [link.time_block_id, link.id ?? null]));
-        const existingIds = new Set(existingMap.keys());
+        const existingIds = new Set((existingLinks ?? []).map((link) => link.time_block_id));
         const currentIds = new Set(selectedIds);
         const isMismatch =
           existingIds.size !== currentIds.size ||
@@ -3218,148 +2807,14 @@ export default function NewDayTypePage() {
         }
 
         const blockIds = Array.from(selectedIds);
-        const missingConstraintState = blockIds.some((id) => {
-          const stateKey = getDayTypeBlockStateKey(selectedDayTypeId, id);
-          return (
-            !stateKey ||
-            !blockAllowAllHabitTypes.has(stateKey) ||
-            !blockAllowAllSkills.has(stateKey) ||
-            !blockAllowAllMonuments.has(stateKey)
-          );
-        });
-
-        if (missingConstraintState) {
-          setSaveMessage(
-            "Save blocked: constraint state not fully loaded. Please interact with all blocks or refresh."
-          );
-          setSaving(false);
-          return;
-        }
-
-        const toDelete = Array.from(existingIds).filter((id) => !currentIds.has(id));
-        const toInsert = Array.from(currentIds).filter((id) => !existingIds.has(id));
-        const toKeep = Array.from(currentIds).filter((id) => existingIds.has(id));
-        const keptLinks = (existingLinks ?? [])
-          .filter(
-            (row): row is { id: string; time_block_id: string } =>
-              Boolean(row.id) && Boolean(row.time_block_id) && toKeep.includes(row.time_block_id)
-          )
-          .map((row) => ({ id: row.id, time_block_id: row.time_block_id }));
-        const keptLinkIds = keptLinks.map((link) => link.id);
-        void toKeep;
-
-        if (toDelete.length > 0) {
-          const { error: deleteLinksError } = await supabase
-            .from("day_type_time_blocks")
-            .delete()
-            .in("time_block_id", toDelete)
-            .eq("day_type_id", selectedDayTypeId);
-          if (deleteLinksError) throw deleteLinksError;
-        }
-
-        const resolvedLocations = await resolveLocationIdsForBlocks({
-          supabase,
-          userId: user.id,
-          dayTypeId: selectedDayTypeId,
-          blockIds,
-          blockLocations: blockLocation,
-          selectableLocations,
-        });
-
-        if (blockIds.length > 0) {
-          if (toInsert.length > 0) {
-            const payload = toInsert.map((id) => {
-              const stateKey = getDayTypeBlockStateKey(selectedDayTypeId, id);
-              const energy = stateKey ? energyById.get(stateKey) ?? "NO" : "NO";
-              return {
-                user_id: user.id,
-                day_type_id: selectedDayTypeId,
-                time_block_id: id,
-                energy,
-                block_type: stateKey ? blockType.get(stateKey) ?? "FOCUS" : "FOCUS",
-                location_context_id: resolvedLocations.get(id) ?? null,
-                allow_all_habit_types: stateKey ? blockAllowAllHabitTypes.get(stateKey) ?? true : true,
-                allow_all_skills: stateKey ? blockAllowAllSkills.get(stateKey) ?? true : true,
-                allow_all_areas: stateKey ? blockAllowAllAreas.get(stateKey) ?? true : true,
-                allow_all_monuments: stateKey
-                  ? blockAllowAllMonuments.get(stateKey) ?? true
-                  : true,
-              };
-            });
-
-            const { data: linksInserted, error: linkError } = await supabase
-              .from("day_type_time_blocks")
-              .insert(payload)
-              .select("id,time_block_id");
-            if (linkError) throw linkError;
-
-            if (linksInserted) {
-              await insertWhitelists(
-                linksInserted as { id?: string | null; time_block_id?: string | null }[],
-                selectedDayTypeId
-              );
-            }
-          }
-
-          if (toKeep.length > 0) {
-            const updates = toKeep.map((id) => {
-              const stateKey = getDayTypeBlockStateKey(selectedDayTypeId, id);
-              return {
-                time_block_id: id,
-                user_id: user.id,
-                day_type_id: selectedDayTypeId,
-                energy: stateKey ? energyById.get(stateKey) ?? "NO" : "NO",
-                block_type: stateKey ? blockType.get(stateKey) ?? "FOCUS" : "FOCUS",
-                location_context_id: resolvedLocations.get(id) ?? null,
-                allow_all_habit_types: stateKey
-                  ? blockAllowAllHabitTypes.get(stateKey) ?? true
-                  : true,
-                allow_all_skills: stateKey ? blockAllowAllSkills.get(stateKey) ?? true : true,
-                allow_all_areas: stateKey ? blockAllowAllAreas.get(stateKey) ?? true : true,
-                allow_all_monuments: stateKey
-                  ? blockAllowAllMonuments.get(stateKey) ?? true
-                  : true,
-              };
-            });
-
-            for (const row of updates) {
-              const { error } = await supabase
-                .from("day_type_time_blocks")
-                .update({
-                  energy: row.energy,
-                  block_type: row.block_type,
-                  location_context_id: row.location_context_id,
-                  allow_all_habit_types: row.allow_all_habit_types,
-                  allow_all_skills: row.allow_all_skills,
-                  allow_all_areas: row.allow_all_areas,
-                  allow_all_monuments: row.allow_all_monuments,
-                })
-                .eq("day_type_id", selectedDayTypeId)
-                .eq("time_block_id", row.time_block_id);
-              if (error) throw error;
-            }
-          }
-
-          if (keptLinkIds.length > 0) {
-            const whitelistTables = [
-              "day_type_time_block_allowed_habit_types",
-              "day_type_time_block_allowed_skills",
-              "day_type_time_block_allowed_areas",
-              "day_type_time_block_allowed_monuments",
-            ];
-
-            for (const table of whitelistTables) {
-              const { error } = await supabase
-                .from(table)
-                .delete()
-                .in("day_type_time_block_id", keptLinkIds);
-              if (error) throw error;
-            }
-
-            await insertWhitelists(keptLinks, selectedDayTypeId);
-          }
-
-          syncResolvedLocations(selectedDayTypeId, blockIds, resolvedLocations);
+        // Constraint edits have already been flushed. Preset updates still save energy.
+        for (const id of blockIds) {
+          const key = getDayTypeBlockStateKey(selectedDayTypeId, id);
+          const { error } = await supabase.from("day_type_time_blocks")
+            .update({ energy: energyById.get(key) ?? "NO" })
+            .eq("day_type_id", selectedDayTypeId)
+            .eq("time_block_id", id);
+          if (error) throw error;
         }
 
         setDayTypeBlockMap((prev) => {
@@ -3434,48 +2889,7 @@ export default function NewDayTypePage() {
         if (insertError) throw insertError;
 
         const blockIds = Array.from(selectedIds);
-        const resolvedLocations = await resolveLocationIdsForBlocks({
-          supabase,
-          userId: user.id,
-          dayTypeId: selectedDayTypeId,
-          blockIds,
-          blockLocations: blockLocation,
-          selectableLocations,
-        });
-        if (blockIds.length > 0) {
-          const payload = blockIds.map((id) => {
-            const stateKey = getDayTypeBlockStateKey(selectedDayTypeId, id);
-            const energy = stateKey ? energyById.get(stateKey) ?? "NO" : "NO";
-            return {
-              user_id: user.id,
-              day_type_id: inserted.id,
-              time_block_id: id,
-              energy,
-              block_type: stateKey ? (blockType.get(stateKey) ?? "FOCUS") : "FOCUS",
-              location_context_id: resolvedLocations.get(id) ?? null,
-              allow_all_habit_types: stateKey ? (blockAllowAllHabitTypes.get(stateKey) ?? true) : true,
-              allow_all_skills: stateKey ? (blockAllowAllSkills.get(stateKey) ?? true) : true,
-              allow_all_areas: stateKey ? (blockAllowAllAreas.get(stateKey) ?? true) : true,
-              allow_all_monuments: stateKey ? (blockAllowAllMonuments.get(stateKey) ?? true) : true,
-            };
-          });
-
-          const { data: linksInserted, error: linkError } = await supabase
-            .from("day_type_time_blocks")
-            .insert(payload)
-            .select("id,time_block_id");
-          if (linkError) throw linkError;
-
-          rekeyDayTypeBlockState(selectedDayTypeId, inserted.id, blockIds);
-          if (linksInserted) {
-            await insertWhitelists(
-              linksInserted as { id?: string | null; time_block_id?: string | null }[],
-              inserted.id
-            );
-          }
-          syncResolvedLocations(inserted.id, blockIds, resolvedLocations);
-        }
-
+        await saveDraftBlocks(inserted.id, user.id);
         setDayTypeBlockMap((prev) => {
           const next = new Map(prev);
           next.set(inserted.id, new Set(blockIds));
@@ -3539,14 +2953,8 @@ export default function NewDayTypePage() {
     }
   }, [
     blockEnergy,
-    blockLocation,
-    blockType,
-    blockAllowAllHabitTypes,
-    blockAllowAllSkills,
-    blockAllowAllMonuments,
-    blockAllowedHabitTypes,
-    blockAllowedSkillIds,
-    blockAllowedMonumentIds,
+    saveDraftBlocks,
+    writes,
     canSaveDayType,
     dayTypeName,
     isCreatingDayType,
@@ -3556,9 +2964,7 @@ export default function NewDayTypePage() {
     selectedDays,
     selectedIds,
     schedulerMode,
-    selectableLocations,
     supabase,
-    syncResolvedLocations,
   ]);
 
   return (
@@ -3566,11 +2972,21 @@ export default function NewDayTypePage() {
       <main className="min-h-screen bg-[#050507] text-white">
         <div className="safe-page-y mx-auto max-w-4xl space-y-6 px-3 sm:px-4">
           <div className="flex flex-col gap-0">
+          {constraintError && (
+            <div role="alert" className="mt-3 text-sm text-red-100/90">
+              Unable to save constraints. Your changes are still here. Edit again or close the editor to retry.
+            </div>
+          )}
           {!isCreatingDayType && !(showCreateForm && !isEditingBlock) ? (
             <>
               <div className="flex items-center justify-between">
                 <Link
                   href="/schedule"
+                  onClick={async (event) => {
+                    if (!writes.dirty) return;
+                    event.preventDefault();
+                    if (await writes.flush()) router.push("/schedule");
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-full border border-black/65 bg-black/35 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.10em] text-white/72 shadow-[0_6px_14px_rgba(0,0,0,0.28)] transition hover:border-white/16 hover:bg-black/25 hover:text-white/88"
                 >
                   ← Back to schedule
@@ -3711,7 +3127,7 @@ export default function NewDayTypePage() {
                           <DropdownMenuSeparator className="bg-white/10" />
                           <DropdownMenuItem
                             className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-white/78 focus:!bg-white/[0.08] focus:!text-white data-[highlighted]:!bg-white/[0.08] data-[highlighted]:!text-white"
-                            onSelect={() => startCreateDayTypeForWeekday(day.key)}
+                            onSelect={() => startCreateDayType(day.key)}
                           >
                             <Plus className="h-3.5 w-3.5 text-white/60" aria-hidden="true" />
                             <span className="min-w-0 flex-1 truncate">Create new Day Type</span>
@@ -3756,7 +3172,7 @@ export default function NewDayTypePage() {
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={resetBlockForm}
+                      onClick={async () => { if (await writes.flush()) resetBlockForm(); }}
                       className="rounded-full border border-black/65 bg-black/35 px-3 py-1.5 text-xs font-semibold text-white/72 shadow-[0_6px_14px_rgba(0,0,0,0.28)] transition hover:border-white/16 hover:bg-black/25 hover:text-white/88 sm:px-4 sm:py-2 sm:text-sm"
                     >
                       Cancel
@@ -3998,7 +3414,8 @@ export default function NewDayTypePage() {
 	                </div>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
+                      if (writes.dirty && !(await writes.flush())) return;
                       const previousDayTypeId = selectedDayTypeId;
                       setIsCreatingDayType(false);
                       setSelectedDayTypeId(null);
@@ -4141,7 +3558,6 @@ export default function NewDayTypePage() {
                       <Select
                         value={schedulerMode}
                         onValueChange={(next) => setSchedulerMode(normalizeSchedulerMode(next))}
-                        disabled={!isCreatingDayType}
                       >
                         <SelectTrigger className="mt-1 h-9 w-full rounded-xl border border-white/15 bg-gradient-to-b from-[#1a1b20] to-[#111217] px-2.5 text-left text-xs font-semibold text-white/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_18px_rgba(0,0,0,0.28)] hover:border-white/30 focus:ring-0 sm:h-11 sm:px-3 sm:text-sm">
                           <SelectValue />
@@ -4214,7 +3630,8 @@ export default function NewDayTypePage() {
                   {!isCreatingDayType && selectedDayTypeId ? (
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
+                        if (writes.dirty && !(await writes.flush())) return;
                         setIsCreatingDayType(true);
                         setIsEditingExisting(true);
                         setSaveMessage(null);
@@ -4254,7 +3671,8 @@ export default function NewDayTypePage() {
                       <button
                         key={dt.id}
                         type="button"
-	                        onClick={() => {
+	                        onClick={async () => {
+                           if (writes.dirty && !(await writes.flush())) return;
 	                          const defaults = dt.days
 	                            .map((n) => DAY_INDEX_TO_KEY[n])
 	                            .filter((d): d is string => Boolean(d));
@@ -4331,7 +3749,8 @@ export default function NewDayTypePage() {
 	                      key={option.value}
 	                      type="button"
 	                      disabled={disabled}
-	                      onClick={() => {
+	                      onClick={async () => {
+                         if (writes.dirty && !(await writes.flush())) return;
                           setAttachConflictBlockId(null);
                           setTimeBlockListMode(option.value as TimeBlockListMode);
                         }}
@@ -4418,25 +3837,25 @@ export default function NewDayTypePage() {
 	                      : { mode: "all-blocks", sourceBlockId: block.id };
 	                  const stateKey = getDayTypeBlockStateKey(visibleDayTypeId, block.id);
                   const energyLevel = stateKey ? blockEnergy.get(stateKey) ?? "NO" : "NO";
-                  const locationOption = stateKey ? blockLocation.get(stateKey) : null;
-                  const allowAllHabits = stateKey ? blockAllowAllHabitTypes.get(stateKey) ?? true : true;
-                  const allowAllSkills = stateKey ? blockAllowAllSkills.get(stateKey) ?? true : true;
-                  const allowAllAreas = stateKey ? blockAllowAllAreas.get(stateKey) ?? true : true;
-                  const allowAllMonuments =
-                    stateKey ? blockAllowAllMonuments.get(stateKey) ?? true : true;
-                  const allowAllScope = allowAllAreas && allowAllMonuments;
-                  const allowedHabitTypes = stateKey
-                    ? blockAllowedHabitTypes.get(stateKey) ?? new Set<string>()
-                    : new Set<string>();
-                  const allowedSkillIds = stateKey
-                    ? blockAllowedSkillIds.get(stateKey) ?? new Set<string>()
-                    : new Set<string>();
-                  const allowedAreaIds = stateKey
-                    ? blockAllowedAreaIds.get(stateKey) ?? new Set<string>()
-                    : new Set<string>();
-                  const allowedMonumentIds = stateKey
-                    ? blockAllowedMonumentIds.get(stateKey) ?? new Set<string>()
-                    : new Set<string>();
+                  const settings = constraints.get(stateKey) ?? defaultConstraints;
+                  const locationOption = settings.location;
+                  const allowAllHabits = settings.habits === null;
+                  const allowAllSkills = settings.skills === null;
+                  const allowAllScope = settings.areas === null && settings.monuments === null;
+                  const allowedHabitTypes = settings.habits ?? new Set<string>();
+                  const allowedSkillIds = settings.skills ?? new Set<string>();
+                  const allowedAreaIds = settings.areas ?? new Set<string>();
+                  const allowedMonumentIds = settings.monuments ?? new Set<string>();
+                  const editConstraints = (patch: Partial<BlockConstraints>) => {
+                    if (!visibleDayTypeId || !stateKey) return;
+                    const next = { ...settings, ...patch };
+                    setConstraints((prev) => new Map(prev).set(stateKey, next));
+                    if (!supabase || !dayTypeBlockMap.get(visibleDayTypeId)?.has(block.id)) return;
+                    if (isCreatingDayType && !isEditingExisting) return;
+                    writes.schedule(stateKey, () =>
+                      saveConstraints(supabase, visibleDayTypeId, block.id, next, selectableLocations)
+                    );
+                  };
                   const filteredSkills = skills
                     .filter((skill) =>
                       (skill.name ?? "").toLowerCase().includes(skillSearch.toLowerCase())
@@ -4466,7 +3885,8 @@ export default function NewDayTypePage() {
                   return (
 		                    <div
 		                      key={block.id}
-		                      data-tour={tourHighlightBlock ? "selected-time-block" : undefined}
+		                      id={`time-block-card-${block.id}`}
+                        data-tour={tourHighlightBlock ? "selected-time-block" : undefined}
 		                      className={cn(
 		                        "flex w-full flex-col gap-3 rounded-2xl border px-4 py-3 text-left shadow-[0_12px_28px_rgba(0,0,0,0.34)] transition",
 	                        "border-black/55 bg-[#101219] hover:border-black/75 hover:bg-[#13151c]",
@@ -4477,22 +3897,16 @@ export default function NewDayTypePage() {
 	                      <div
 	                        role="button"
 	                        tabIndex={0}
-	                        onClick={() =>
-	                          toggleTimeBlockCard(
-	                            block,
-	                            cardEditContext.mode === "selected-day-type" ? cardEditContext.dayTypeId : null
-	                          )
-	                        }
-	                        onKeyDown={(event) => {
-	                          if (event.key === "Enter" || event.key === " ") {
-	                            event.preventDefault();
-	                            toggleTimeBlockCard(
-	                              block,
-	                              cardEditContext.mode === "selected-day-type" ? cardEditContext.dayTypeId : null
-	                            );
-	                          }
-	                        }}
-	                        className="flex w-full cursor-pointer items-center gap-2 rounded-xl focus:outline-none focus:ring-1 focus:ring-black/70"
+	                        aria-expanded={isConstraintsTargetBlock}
+                          onClick={() => toggleTimeBlockCard(block, cardEditContext)}
+                          onKeyDown={(event) => {
+                            if (event.target !== event.currentTarget) return;
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              toggleTimeBlockCard(block, cardEditContext);
+                            }
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-xl focus:outline-none focus:ring-1 focus:ring-black/70"
 	                      >
 			                        <DropdownMenu
 			                          open={menuOpenId === block.id}
@@ -4514,6 +3928,12 @@ export default function NewDayTypePage() {
                             align="start"
                             sideOffset={8}
                             className="w-52 border border-white/10 bg-[#0f111a]/95 text-white shadow-xl backdrop-blur"
+                            onCloseAutoFocus={(event) => {
+                              event.preventDefault();
+                              const trigger = document.getElementById(`time-block-card-${block.id}`)
+                                ?.querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]');
+                              trigger?.focus({ preventScroll: true });
+                            }}
                             onClick={(event) => event.stopPropagation()}
                           >
                             <DropdownMenuItem
@@ -4532,9 +3952,7 @@ export default function NewDayTypePage() {
 	                              data-tour={isConstraintsTargetBlock ? "selected-time-block-constraints" : undefined}
 	                              onSelect={(event) => {
 	                                event.preventDefault();
-	                                beginEditBlock(block, cardEditContext, { openConstraints: true });
-	                                emitConstraintsOpenedEvent();
-	                                setMenuOpenId(null);
+	                                toggleTimeBlockCard(block, cardEditContext, true);
 	                              }}
                             >
                               <Wand2 className="h-4 w-4" />
@@ -4543,8 +3961,9 @@ export default function NewDayTypePage() {
                             <DropdownMenuSeparator className="bg-white/10" />
                             <DropdownMenuItem
 	                              className="flex items-center gap-2 text-rose-200 focus:bg-rose-500/15 focus:text-rose-50"
-	                              onSelect={(event) => {
+	                              onSelect={async (event) => {
 	                                event.preventDefault();
+                                 if (writes.dirty && !(await writes.flush())) return;
 	                                setConfirmingDeleteId(block.id);
 	                                setConstraintsTarget(null);
 	                                setMenuOpenId(null);
@@ -4603,7 +4022,7 @@ export default function NewDayTypePage() {
                             </button>
                             <button
                               type="button"
-                              disabled={!selectedDayTypeId}
+                              disabled={!linksLoaded || !selectedDayTypeId}
                               onClick={(event) => {
                                 event.preventDefault();
                                 event.stopPropagation();
@@ -4683,7 +4102,8 @@ export default function NewDayTypePage() {
 	                          >
 	                            <div
 	                              className="rounded-2xl border border-black/60 bg-[#0d0f14] px-4 py-3 text-sm text-white/85 shadow-[0_10px_24px_rgba(0,0,0,0.34)]"
-	                              data-tour={isConstraintsTargetBlock ? "selected-time-block-constraints-panel" : undefined}
+	                              inert={!linksLoaded || savingBlock || saving}
+                              data-tour={isConstraintsTargetBlock ? "selected-time-block-constraints-panel" : undefined}
 	                            >
                           <div className="flex items-start justify-between gap-3">
                             <div className="space-y-4">
@@ -4696,16 +4116,9 @@ export default function NewDayTypePage() {
                                     <span>Block type</span>
                                   </div>
                                   <Select
-                                    value={
-                                      (stateKey ? blockType.get(stateKey) ?? "FOCUS" : "FOCUS") as BlockType
-                                    }
+                                    value={settings.type}
                                     onValueChange={(value) => {
-                                      if (!stateKey) return;
-                                      setBlockType((prev) => {
-                                        const next = new Map(prev);
-                                        next.set(stateKey, value as BlockType);
-                                        return next;
-                                      });
+                                      editConstraints({ type: value as BlockType });
                                       if (isConstraintsTargetBlock && value === "BREAK") {
                                         window.dispatchEvent(
                                           new CustomEvent("tour:block-type-break-selected")
@@ -4747,8 +4160,9 @@ export default function NewDayTypePage() {
                                     <span>Location context</span>
                                   </div>
                                   <Select
-                                    value={(stateKey ? blockLocation.get(stateKey)?.id : "ANY") as string}
+                                    value={locationOption?.id ?? "ANY"}
                                     onValueChange={(value) => {
+                                      if (loadingLocations) return;
                                       const dispatchWorkLocationSelected = (candidate?: string | null) => {
                                         const normalized = normalizeLocationValue(candidate ?? value);
                                         if (isConstraintsTargetBlock && normalized === "WORK") {
@@ -4757,7 +4171,7 @@ export default function NewDayTypePage() {
                                       };
 
                                       if (value === "ANY") {
-                                        updateLocationForBlock(block.id, null, selectedDayTypeId);
+                                        editConstraints({ location: null });
                                         dispatchWorkLocationSelected(null);
                                         return;
                                       }
@@ -4769,23 +4183,14 @@ export default function NewDayTypePage() {
                                         );
 
                                       if (match) {
-                                        updateLocationForBlock(block.id, match, selectedDayTypeId);
+                                        editConstraints({ location: match });
                                         dispatchWorkLocationSelected(match.value ?? match.label ?? value);
                                       } else {
                                         const normalized = normalizeLocationValue(value) ?? value;
-                                        updateLocationForBlock(
-                                          block.id,
-                                          {
-                                            id: value,
-                                            value: normalized,
-                                            label: match?.label ?? value,
-                                          },
-                                          selectedDayTypeId
-                                        );
+                                        editConstraints({ location: { id: value, value: normalized, label: value } });
                                         dispatchWorkLocationSelected(normalized);
                                       }
                                     }}
-                                    disabled={loadingLocations}
                                   >
                                     <SelectTrigger
                                       className="w-full rounded-lg border border-white/10 bg-black/30 text-left text-white focus:outline-none"
@@ -4850,14 +4255,7 @@ export default function NewDayTypePage() {
                                           ? constraintOptionPillSelectedClassName
                                           : constraintOptionPillUnselectedClassName
                                       )}
-                                      onClick={() =>
-                                        setBlockAllowAllHabitTypes((prev) => {
-                                          if (!stateKey) return prev;
-                                          const next = new Map(prev);
-                                          next.set(stateKey, true);
-                                          return next;
-                                        })
-                                      }
+                                      onClick={() => editConstraints({ habits: null })}
                                     >
                                       Allow ALL
                                     </button>
@@ -4869,24 +4267,7 @@ export default function NewDayTypePage() {
                                           type="button"
                                           aria-pressed={selectedHabit}
                                           onClick={() => {
-                                            setBlockAllowAllHabitTypes((prev) => {
-                                              if (!stateKey) return prev;
-                                              const next = new Map(prev);
-                                              next.set(stateKey, false);
-                                              return next;
-                                            });
-                                            setBlockAllowedHabitTypes((prev) => {
-                                              if (!stateKey) return prev;
-                                              const next = new Map(prev);
-                                              const set = new Set(next.get(stateKey) ?? []);
-                                              if (set.has(option.value)) {
-                                                set.delete(option.value);
-                                              } else {
-                                                set.add(option.value);
-                                              }
-                                              next.set(stateKey, set);
-                                              return next;
-                                            });
+                                            editConstraints({ habits: toggleSelection(allowedHabitTypes, option.value) });
                                           }}
                                           className={cn(
                                             constraintOptionPillBaseClassName,
@@ -4941,14 +4322,7 @@ export default function NewDayTypePage() {
                                             ? constraintOptionPillSelectedClassName
                                             : constraintOptionPillUnselectedClassName
                                         )}
-                                        onClick={() =>
-                                          setBlockAllowAllSkills((prev) => {
-                                            if (!stateKey) return prev;
-                                            const next = new Map(prev);
-                                            next.set(stateKey, true);
-                                            return next;
-                                          })
-                                        }
+                                        onClick={() => editConstraints({ skills: null })}
                                       >
                                         Allow ALL
                                       </button>
@@ -4971,24 +4345,12 @@ export default function NewDayTypePage() {
                                             selectedCount > 0 &&
                                             selectedCount < groupSkillIds.length;
                                           const toggleGroup = () => {
-                                            setBlockAllowAllSkills((prev) => {
-                                              if (!stateKey) return prev;
-                                              const next = new Map(prev);
-                                              next.set(stateKey, false);
-                                              return next;
+                                            const next = new Set(allowedSkillIds);
+                                            groupSkillIds.forEach((id) => {
+                                              if (allSelected) next.delete(id);
+                                              else next.add(id);
                                             });
-                                            setBlockAllowedSkillIds((prev) => {
-                                              if (!stateKey) return prev;
-                                              const next = new Map(prev);
-                                              const set = new Set(next.get(stateKey) ?? []);
-                                              if (allSelected) {
-                                                groupSkillIds.forEach((id) => set.delete(id));
-                                              } else {
-                                                groupSkillIds.forEach((id) => set.add(id));
-                                              }
-                                              next.set(stateKey, set);
-                                              return next;
-                                            });
+                                            editConstraints({ skills: next });
                                           };
                                           return (
                                             <div key={group.id} className="space-y-1.5">
@@ -5018,24 +4380,7 @@ export default function NewDayTypePage() {
                                                       type="button"
                                                       aria-pressed={selectedSkill}
                                                       onClick={() => {
-                                                        setBlockAllowAllSkills((prev) => {
-                                                          if (!stateKey) return prev;
-                                                          const next = new Map(prev);
-                                                          next.set(stateKey, false);
-                                                          return next;
-                                                        });
-                                                        setBlockAllowedSkillIds((prev) => {
-                                                          if (!stateKey) return prev;
-                                                          const next = new Map(prev);
-                                                          const set = new Set(next.get(stateKey) ?? []);
-                                                          if (set.has(skill.id)) {
-                                                            set.delete(skill.id);
-                                                          } else {
-                                                            set.add(skill.id);
-                                                          }
-                                                          next.set(stateKey, set);
-                                                          return next;
-                                                        });
+                                                        editConstraints({ skills: toggleSelection(allowedSkillIds, skill.id) });
                                                       }}
                                                       className={cn(
                                                         constraintOptionPillBaseClassName,
@@ -5103,27 +4448,7 @@ export default function NewDayTypePage() {
                                             : constraintOptionPillUnselectedClassName
                                         )}
                                         onClick={() => {
-                                          if (!stateKey) return;
-                                          setBlockAllowAllAreas((prev) => {
-                                            const next = new Map(prev);
-                                            next.set(stateKey, true);
-                                            return next;
-                                          });
-                                          setBlockAllowAllMonuments((prev) => {
-                                            const next = new Map(prev);
-                                            next.set(stateKey, true);
-                                            return next;
-                                          });
-                                          setBlockAllowedAreaIds((prev) => {
-                                            const next = new Map(prev);
-                                            next.set(stateKey, new Set<string>());
-                                            return next;
-                                          });
-                                          setBlockAllowedMonumentIds((prev) => {
-                                            const next = new Map(prev);
-                                            next.set(stateKey, new Set<string>());
-                                            return next;
-                                          });
+                                          editConstraints({ areas: null, monuments: null });
                                         }}
                                       >
                                         Allow ALL
@@ -5137,28 +4462,7 @@ export default function NewDayTypePage() {
                                             type="button"
                                             aria-pressed={selectedArea}
                                             onClick={() => {
-                                              if (!stateKey) return;
-                                              setBlockAllowAllAreas((prev) => {
-                                                const next = new Map(prev);
-                                                next.set(stateKey, false);
-                                                return next;
-                                              });
-                                              setBlockAllowAllMonuments((prev) => {
-                                                const next = new Map(prev);
-                                                next.set(stateKey, false);
-                                                return next;
-                                              });
-                                              setBlockAllowedAreaIds((prev) => {
-                                                const next = new Map(prev);
-                                                const set = new Set(next.get(stateKey) ?? []);
-                                                if (set.has(area.id)) {
-                                                  set.delete(area.id);
-                                                } else {
-                                                  set.add(area.id);
-                                                }
-                                                next.set(stateKey, set);
-                                                return next;
-                                              });
+                                              editConstraints({ areas: toggleSelection(allowedAreaIds, area.id), monuments: allowedMonumentIds });
                                             }}
                                             className={cn(
                                               constraintOptionPillBaseClassName,
@@ -5198,30 +4502,7 @@ export default function NewDayTypePage() {
                                               type="button"
                                               aria-pressed={selectedMonument}
                                               onClick={() => {
-                                                setBlockAllowAllMonuments((prev) => {
-                                                  if (!stateKey) return prev;
-                                                  const next = new Map(prev);
-                                                  next.set(stateKey, false);
-                                                  return next;
-                                                });
-                                                setBlockAllowAllAreas((prev) => {
-                                                  if (!stateKey) return prev;
-                                                  const next = new Map(prev);
-                                                  next.set(stateKey, false);
-                                                  return next;
-                                                });
-                                                setBlockAllowedMonumentIds((prev) => {
-                                                  if (!stateKey) return prev;
-                                                  const next = new Map(prev);
-                                                  const set = new Set(next.get(stateKey) ?? []);
-                                                  if (set.has(monument.id)) {
-                                                    set.delete(monument.id);
-                                                  } else {
-                                                    set.add(monument.id);
-                                                  }
-                                                  next.set(stateKey, set);
-                                                  return next;
-                                                });
+                                                editConstraints({ monuments: toggleSelection(allowedMonumentIds, monument.id), areas: allowedAreaIds });
                                               }}
                                               className={cn(
                                                 constraintOptionPillBaseClassName,

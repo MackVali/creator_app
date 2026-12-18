@@ -97,18 +97,29 @@ export async function fetchDependenciesForSources(
   if (!userId || sourceTypes.length === 0 || sourceIds.length === 0) return [];
 
   const dependencyClient = client as DependencyClient;
-  const { data, error } = await dependencyClient
-    .from("item_dependencies")
-    .select(
-      "id,user_id,source_type,source_id,dependency_type,depends_on_id,not_before_date,weekdays,created_at"
-    )
-    .eq("user_id", userId)
-    .in("source_type", sourceTypes)
-    .in("source_id", sourceIds);
+  const batchSize = 75;
+  const dependencies: DependencyRecord[] = [];
 
-  if (error) throw error;
+  for (let offset = 0; offset < sourceIds.length; offset += batchSize) {
+    const batch = sourceIds.slice(offset, offset + batchSize);
 
-  return ((data ?? []) as unknown as DependencyRecord[]).filter((dependency) =>
+    const { data, error } = await dependencyClient
+      .from("item_dependencies")
+      .select(
+        "id,user_id,source_type,source_id,dependency_type,depends_on_id,not_before_date,weekdays,created_at"
+      )
+      .eq("user_id", userId)
+      .in("source_type", sourceTypes)
+      .in("source_id", batch);
+
+    if (error) throw error;
+
+    dependencies.push(
+      ...((data ?? []) as unknown as DependencyRecord[])
+    );
+  }
+
+  return dependencies.filter((dependency) =>
     sources.some(
       (source) =>
         source.sourceType === dependency.source_type &&

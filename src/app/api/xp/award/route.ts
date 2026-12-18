@@ -690,16 +690,6 @@ export async function POST(request: NextRequest) {
       semantics: scheduleSemantics,
     });
 
-    const resolvedAreaIds = await resolveAwardAreaIds({
-      client: db,
-      userId: user.id,
-      request: awardRequest,
-    });
-    awardRequest = {
-      ...awardRequest,
-      areaIds: resolvedAreaIds,
-    };
-
     let awardKeyBase = buildAwardKeyBase(awardRequest);
 
     if (!awardKeyBase) {
@@ -709,17 +699,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let reversibleStatus:
-      | Awaited<ReturnType<typeof resolveNextReversibleAwardKeyBase>>
-      | null = null;
-    if (amount > 0 && awardRequest.reversible) {
-      reversibleStatus = await resolveNextReversibleAwardKeyBase({
+    const reversible = awardRequest.reversible;
+
+    const [resolvedAreaIds, reversibleStatus] = await Promise.all([
+      resolveAwardAreaIds({
         client: db,
         userId: user.id,
-        occurrenceStem: awardRequest.reversible.occurrenceStem,
-        legacyOccurrenceStems: awardRequest.reversible.legacyOccurrenceStems,
-        scheduleInstanceId: awardRequest.scheduleInstanceId ?? null,
-      });
+        request: awardRequest,
+      }),
+      amount > 0 && reversible
+        ? resolveNextReversibleAwardKeyBase({
+            client: db,
+            userId: user.id,
+            occurrenceStem: reversible.occurrenceStem,
+            legacyOccurrenceStems: reversible.legacyOccurrenceStems,
+            scheduleInstanceId: awardRequest.scheduleInstanceId ?? null,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    awardRequest = {
+      ...awardRequest,
+      areaIds: resolvedAreaIds,
+    };
+
+    if (reversibleStatus) {
       if (reversibleStatus.blockedByActivePositive) {
         return NextResponse.json({
           success: true,
@@ -730,6 +734,7 @@ export async function POST(request: NextRequest) {
           reason: "Active positive XP already exists for this occurrence",
         });
       }
+
       awardKeyBase = reversibleStatus.awardKeyBase;
     }
 
