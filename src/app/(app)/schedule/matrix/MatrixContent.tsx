@@ -10036,7 +10036,7 @@ export function MatrixContent({
                         time: null,
                       };
                     }),
-                  ].slice(0, 6);
+                  ];
                   const totalItemCount = group.scheduledItems.length + group.unscheduledDueItems.length;
                   return <div id={`matrix-dashboard-${slide.title}-${index}`} key={group.key} className="w-full shrink-0 snap-start px-0.5">
                     <div className="mb-2 flex items-center gap-2 border-b border-white/[0.08] pb-2">
@@ -10055,7 +10055,6 @@ export function MatrixContent({
                         meta={item.time}
                         onToggle={item.onToggle}
                       />)}
-                      {totalItemCount > dashboardItems.length ? <p className="pl-[30px] pt-1 text-[11px] text-white/40">+{totalItemCount - dashboardItems.length} more</p> : null}
                     </div>
                   </div>;
                 })}

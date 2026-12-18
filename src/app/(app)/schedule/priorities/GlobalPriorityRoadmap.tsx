@@ -43,6 +43,7 @@ import {
   hapticSoftTick,
 } from "@/lib/haptics/creatorHaptics";
 import { cn } from "@/lib/utils";
+import { getAreaById } from "@/config/areas";
 import { useFabCreation } from "@/components/ui/FabCreationContext";
 import {
   compareRankValues,
@@ -1518,13 +1519,21 @@ function SortableGlobalPriorityItem({
   );
 }
 
-function getGlobalPriorityItemIdentity(item: GlobalPriorityRoadmapItem) {
+function resolvePriorityGoalIcon(
+  item: GlobalPriorityRoadmapItem | RoadmapPriorityGoal
+) {
   return (
     item.emoji?.trim() ||
     item.monumentEmoji?.trim() ||
-    getInitials(item.name) ||
-    (item.type === "campaign" ? "C" : "G")
+    item.monumentIcon?.trim() ||
+    getAreaById(item.areaId)?.emoji ||
+    item.skills?.find((skill) => skill.icon?.trim())?.icon?.trim() ||
+    item.name.trim().slice(0, 2).toUpperCase()
   );
+}
+
+function getGlobalPriorityItemIdentity(item: GlobalPriorityRoadmapItem) {
+  return resolvePriorityGoalIcon(item);
 }
 
 function getGlobalPriorityItemRank(item: GlobalPriorityRoadmapItem) {
@@ -2160,7 +2169,7 @@ function useRoadmapRowDoubleTap<TElement extends HTMLElement = HTMLElement>(
 }
 
 function getCampaignGoalIdentity(goal: RoadmapPriorityGoal) {
-  return goal.emoji?.trim() || goal.monumentEmoji?.trim() || "";
+  return resolvePriorityGoalIcon(goal);
 }
 
 function getCampaignGoalRank(goal: RoadmapPriorityGoal) {
@@ -2459,16 +2468,15 @@ function getProjectSkillIdentity(project: RoadmapPriorityProject) {
   return (
     project.skillIcon?.trim() ||
     project.emoji?.trim() ||
-    project.skillName?.trim().slice(0, 2).toUpperCase() ||
-    "P"
+    project.tasks?.find((task) => task.skillIcon?.trim())?.skillIcon?.trim() ||
+    "📁"
   );
 }
 
 function getTaskSkillIdentity(task: RoadmapPriorityTask) {
   return (
     task.skillIcon?.trim() ||
-    task.skillName?.trim().slice(0, 2).toUpperCase() ||
-    "T"
+    "☑️"
   );
 }
 
@@ -2713,14 +2721,3 @@ function scrollTargetBy(target: DragScrollTarget, delta: number) {
   target.scrollTop += delta;
 }
 
-function getInitials(value: string): string {
-  const parts = value.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) {
-    return "";
-  }
-
-  return parts
-    .slice(0, 2)
-    .map((part) => part.charAt(0).toUpperCase())
-    .join("");
-}
