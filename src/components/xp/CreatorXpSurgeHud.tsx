@@ -28,6 +28,12 @@ export type CreatorXpSurgeSourceType =
   | "TODO";
 
 export type CreatorXpSurgePayload = {
+  matrixReward?: {
+    burstId: string;
+    skillId?: string;
+    onReady: (target: HTMLElement) => void;
+    mark?: (phase: string, operation?: boolean) => void;
+  };
   sourceType: CreatorXpSurgeSourceType;
   title: string;
   sourceIcon?: string | null;
@@ -71,6 +77,7 @@ export type ScheduledEventCreatorXpSurgeInput = CreatorXpSurgeBuildInput & {
 } & Partial<
     Pick<
       CreatorXpSurgePayload,
+      | "matrixReward"
       | "title"
       | "displayXp"
       | "currentLevel"
@@ -92,11 +99,14 @@ const DEFAULT_TOP_OFFSET_PX = 16;
 const DEFAULT_PROGRESS_FROM = 0;
 const DEFAULT_PROGRESS_TO = 0;
 const SCHEDULED_EVENT_SURGE_DEDUPE_TTL_MS = 5 * 60 * 1000;
-const FORGE_BUILD_MS = 300;
-const FORGE_FILL_MS = 720;
-const FORGE_FADE_MS = 430;
-const FORGE_FILL_END_MS = FORGE_BUILD_MS + FORGE_FILL_MS;
-const FORGE_DURATION_MS = FORGE_FILL_END_MS + FORGE_FADE_MS;
+function forgeTiming(build: number, fill: number, fade: number) {
+  return { build, fill, fade, fillEnd: build + fill, duration: build + fill + fade };
+}
+
+const DEFAULT_FORGE = forgeTiming(300, 720, 430);
+const MATRIX_FORGE = forgeTiming(120, 420, 220);
+const MATRIX_SLOT_HEIGHT = 208;
+const MATRIX_TOP_OFFSET = 72;
 const CREATOR_XP_LEVEL_BREAK_FILL_DURATION_MS = 920;
 const CREATOR_XP_HEX_IGNITION_DURATION_MS = 720;
 const CREATOR_XP_LEVEL_BREAK_HOLD_MS = 90;
@@ -240,7 +250,7 @@ function smoothstep(t: number) {
 }
 
 // The badge is keyed by surge. Freeze its last frame during AnimatePresence exit.
-function useForgeElapsed(active: boolean) {
+function useForgeElapsed(active: boolean, duration: number) {
   const isPresent = useIsPresent();
   const [elapsed, setElapsed] = useState(0);
 
@@ -249,22 +259,24 @@ function useForgeElapsed(active: boolean) {
     const start = performance.now();
     let frame = window.requestAnimationFrame(function tick() {
       const time = performance.now() - start;
-      setElapsed(Math.min(time, FORGE_DURATION_MS));
-      if (time < FORGE_DURATION_MS) frame = window.requestAnimationFrame(tick);
+      setElapsed(Math.min(time, duration));
+      if (time < duration) frame = window.requestAnimationFrame(tick);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [active, isPresent]);
+  }, [active, isPresent, duration]);
 
   return elapsed;
 }
 
 function CrystalForgeLighting({
+  timing,
   elapsed,
   energy,
   fill,
   start,
   gain,
 }: {
+  timing: typeof DEFAULT_FORGE;
   elapsed: number;
   energy: number;
   fill: number;
@@ -272,8 +284,8 @@ function CrystalForgeLighting({
   gain: number;
 }) {
   const id = useId();
-  const sweep = smoothstep(elapsed / FORGE_FILL_END_MS);
-  const echo = smoothstep((elapsed - FORGE_FILL_END_MS) / FORGE_FADE_MS);
+  const sweep = smoothstep(elapsed / timing.fillEnd);
+  const echo = smoothstep((elapsed - timing.fillEnd) / timing.fade);
   const lead = Math.min(3, gain);
   const stroke = {
     d: CREATOR_XP_HEX_PATH,
@@ -385,10 +397,15 @@ function CreatorXpHexBadge({
   const hasGain =
     progressTarget - progressFrom > (isLevelBreak ? CREATOR_XP_HEX_GAIN_EPSILON : 0);
   const forgeActive = !isLevelBreak && !prefersReducedMotion && burnActive && hasGain;
-  const elapsed = useForgeElapsed(forgeActive);
-  const fill = smoothstep((elapsed - FORGE_BUILD_MS) / FORGE_FILL_MS);
-  const energy = 1 - smoothstep((elapsed - FORGE_FILL_END_MS) / FORGE_FADE_MS);
-  const lift = smoothstep(elapsed / FORGE_BUILD_MS) * energy;
+  const timing = surge.matrixReward && !isLevelBreak ? MATRIX_FORGE : DEFAULT_FORGE;
+  const elapsed = useForgeElapsed(forgeActive, timing.duration);
+  const targetRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (targetRef.current) surge.matrixReward?.onReady(targetRef.current);
+  }, [surge]);
+  const fill = smoothstep((elapsed - timing.build) / timing.fill);
+  const energy = 1 - smoothstep((elapsed - timing.fillEnd) / timing.fade);
+  const lift = smoothstep(elapsed / timing.build) * energy;
   const forgeStyle = forgeActive && lift > 0
     ? { transform: `translateY(${-2 * lift}px) scale(${1 + 0.046 * lift})` }
     : undefined;
@@ -585,7 +602,10 @@ function CreatorXpHexBadge({
       }
       transition={{ duration: 0.24, ease: [0.22, 0.72, 0.24, 1] }}
       className="relative size-[118px]"
+      ref={targetRef}
       data-creator-xp-target="surge-hex"
+      data-creator-xp-skill={surge.matrixReward?.skillId}
+      data-creator-xp-burst={surge.matrixReward?.burstId}
     >
       {isLevelBreak ? (
         <motion.div
@@ -722,8 +742,9 @@ function CreatorXpHexBadge({
           strokeDashoffset={baseProgressStrokeOffset}
           opacity="0.72"
         />
-        {forgeActive && elapsed < FORGE_DURATION_MS ? (
+        {forgeActive && elapsed < timing.duration ? (
           <CrystalForgeLighting
+            timing={timing}
             elapsed={elapsed}
             energy={energy}
             fill={fill}
@@ -914,9 +935,11 @@ const CreatorXpSurgeContext = createContext<{
 } | null>(null);
 
 function CreatorXpSurgeHud({
+  slot = 0,
   surge,
   onDismiss,
 }: {
+  slot?: number;
   surge: CreatorXpSurgeHudData | null;
   onDismiss: (id: number) => void;
 }) {
@@ -925,18 +948,21 @@ function CreatorXpSurgeHud({
   const [revealedLevelBreakId, setRevealedLevelBreakId] =
     useState<number | null>(null);
   const surgeId = surge?.id ?? null;
+  const matrixReward = surge?.matrixReward;
+  const [exitingId, setExitingId] = useState<number | null>(null);
+  const fast = Boolean(matrixReward && !surge?.levelBreak);
 
   useEffect(() => {
     if (!surge) return;
     const timeout = window.setTimeout(
-      () => onDismiss(surge.id),
-      surge.levelBreak ? 3400 : 3200
+      () => matrixReward ? setExitingId(surge.id) : onDismiss(surge.id),
+      surge.levelBreak ? 3400 : fast ? MATRIX_FORGE.duration + 240 : 3200
     );
     return () => window.clearTimeout(timeout);
-  }, [onDismiss, surge]);
+  }, [fast, matrixReward, onDismiss, surge]);
 
   useEffect(() => {
-    if (surgeId === null || prefersReducedMotion) return;
+    if (surgeId === null || prefersReducedMotion || fast) return;
     let hasIgnited = false;
     const ignite = () => {
       if (hasIgnited) return;
@@ -945,7 +971,9 @@ function CreatorXpSurgeHud({
       dispatchCreatorXpBurstStatus("XP: border ignite");
     };
     const fallback = window.setTimeout(ignite, 820);
-    const unsubscribe = subscribeToCreatorXpBurstArrivals(() => {
+    const unsubscribe = subscribeToCreatorXpBurstArrivals(({ burstId }) => {
+      if (matrixReward && burstId !== matrixReward.burstId) return;
+      if (!matrixReward && burstId?.startsWith("matrix:")) return;
       window.clearTimeout(fallback);
       ignite();
     });
@@ -954,7 +982,7 @@ function CreatorXpSurgeHud({
       window.clearTimeout(fallback);
       unsubscribe();
     };
-  }, [prefersReducedMotion, surgeId]);
+  }, [fast, matrixReward, prefersReducedMotion, surgeId]);
 
   const progressFrom = Math.min(Math.max(surge?.progressFrom ?? 0, 0), 100);
   const progressTo = Math.min(Math.max(surge?.progressTo ?? 0, 0), 100);
@@ -977,12 +1005,19 @@ function CreatorXpSurgeHud({
   return (
     <div
       className="pointer-events-none fixed inset-x-0 z-[2147483638] flex justify-center px-3"
-      style={{ top: topStyle }}
+      style={{ top: slot ? `calc(${topStyle} + ${slot * MATRIX_SLOT_HEIGHT}px)` : topStyle }}
       aria-live="polite"
       aria-atomic="true"
     >
-      <AnimatePresence mode="wait">
-        {surge ? (
+      <AnimatePresence
+        mode="wait"
+        onExitComplete={() => {
+          if (!matrixReward || !surge) return;
+          matrixReward.mark?.("full animation", true);
+          onDismiss(surge.id);
+        }}
+      >
+        {surge && surge.id !== exitingId ? (
           <motion.div
             key={surge.id}
             initial={
@@ -1012,7 +1047,7 @@ function CreatorXpSurgeHud({
               prefersReducedMotion={prefersReducedMotion}
               skillIcon={skillIcon}
               level={level}
-              burnActive={arrivedId === surge.id}
+              burnActive={fast || arrivedId === surge.id}
               onLevelBreakReveal={setRevealedLevelBreakId}
             />
 
@@ -1058,13 +1093,26 @@ export function CreatorXpSurgeProvider({ children }: { children: ReactNode }) {
   const sequenceRef = useRef(0);
   const [surge, setSurge] = useState<CreatorXpSurgeHudData | null>(null);
 
+  // Stable slots keep overlapping skills and level breaks independently mounted.
+  const [slotCount] = useState(() => {
+    if (typeof window === "undefined") return 3;
+    const available = window.innerHeight - MATRIX_TOP_OFFSET;
+    return Math.max(1, Math.min(3, Math.floor(available / MATRIX_SLOT_HEIGHT)));
+  });
+  const [rewards, setRewards] = useState<(CreatorXpSurgeHudData | null)[]>([]);
   const show = useCallback((payload: CreatorXpSurgePayload) => {
     sequenceRef.current += 1;
-    setSurge({
+    const next = {
       ...payload,
       id: sequenceRef.current,
       progressFrom: payload.progressFrom ?? DEFAULT_PROGRESS_FROM,
       progressTo: payload.progressTo ?? DEFAULT_PROGRESS_TO,
+    };
+    if (!payload.matrixReward) return setSurge(next);
+    setRewards((current) => {
+      const free = current.indexOf(null);
+      if (free < 0) return [...current, next];
+      return current.map((item, i) => i === free ? next : item);
     });
   }, []);
 
@@ -1074,12 +1122,27 @@ export function CreatorXpSurgeProvider({ children }: { children: ReactNode }) {
     setSurge((current) => (current?.id === id ? null : current));
   }, []);
 
+  const dismissReward = useCallback((id: number) => {
+    setRewards((current) => {
+      const index = current.findIndex((reward) => reward?.id === id);
+      if (index < 0) return current;
+      const next = current.slice();
+      // Fill the vacated slot from overflow without moving any live targets.
+      next[index] = next[slotCount] ?? null;
+      if (next.length > slotCount) next.splice(slotCount, 1);
+      return next;
+    });
+  }, [slotCount]);
+
   const value = useMemo(() => ({ showCreatorXpSurge: show }), [show]);
 
   return (
     <CreatorXpSurgeContext.Provider value={value}>
       {children}
       <CreatorXpSurgeHud surge={surge} onDismiss={dismiss} />
+      {rewards.slice(0, slotCount).map((item, index) => (
+        item && <CreatorXpSurgeHud key={item.id} surge={item} slot={index} onDismiss={dismissReward} />
+      ))}
     </CreatorXpSurgeContext.Provider>
   );
 }

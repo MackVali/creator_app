@@ -45,7 +45,8 @@ describe("Matrix Creator-day completion semantics", () => {
     expect(dueCompletionBlock).toContain("buildMatrixHabitCompletionKey(habitId, dayKey)");
     expect(dueCompletionBlock).toContain("pendingDueHabitCompletionKeysRef");
     expect(dueCompletionBlock).toContain("activeCreatorDayRef.current.creatorDayDate");
-    expect(dueXpBlock).toContain("activeCreatorDayRef.current.creatorDayDate");
+    expect(dueXpBlock).toContain("const dayKey = occurrence.dayKey;");
+    expect(dueXpBlock).not.toContain("activeCreatorDayRef.current.creatorDayDate");
     expect(dueXpBlock).toContain("productivityDayKey: dayKey");
   });
 

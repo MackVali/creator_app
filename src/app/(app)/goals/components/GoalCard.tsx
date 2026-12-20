@@ -853,39 +853,6 @@ function GoalCardImpl({
     : "";
   const isOpenWorkspacePresentation = open && !isDrawerCompactDefault;
 
-  // When switching down the list, only compensate for layout lost above
-  // the tapped row. Measuring in scroll coordinates preserves manual scrolling.
-  const headerAnchor = useRef<{
-    button: HTMLButtonElement;
-    scroller: HTMLElement;
-    top: number;
-  } | null>(null);
-  useLayoutEffect(() => {
-    const anchor = headerAnchor.current;
-    headerAnchor.current = null;
-    if (!open || !anchor) return;
-
-    const { button, scroller } = anchor;
-    let frame = 0;
-    let previousTop = anchor.top;
-    let remainder = 0;
-    const followHeader = () => {
-      const top = button.getBoundingClientRect().top + scroller.scrollTop;
-      const delta = top - previousTop + remainder;
-      if (delta) {
-        const target = Math.max(0, scroller.scrollTop + delta);
-        scroller.scrollTop = target;
-        remainder = target - scroller.scrollTop;
-      }
-      previousTop = top;
-      if (button.nextElementSibling?.getAnimations?.().length) {
-        frame = requestAnimationFrame(followHeader);
-      }
-    };
-    followHeader();
-    return () => cancelAnimationFrame(frame);
-  }, [open]);
-
   if (variant === "library-list") {
     const progress = Math.round(clamp(Number(goal.progress) || 0, 0, 100));
     const isListCompleted = normalizedStatus === "COMPLETED";
@@ -913,18 +880,7 @@ function GoalCardImpl({
         <div className={listContainerClass} data-variant="library-list">
           <motion.button
             type="button"
-            onClick={(event) => {
-              const button = event.currentTarget;
-              const scroller = button.closest<HTMLElement>("[data-area-detail-scroll]");
-              if (!open && scroller && !goalLongPressTriggeredRef.current) {
-                headerAnchor.current = {
-                  button,
-                  scroller,
-                  top: button.getBoundingClientRect().top + scroller.scrollTop,
-                };
-              }
-              handleShellClick();
-            }}
+            onClick={handleShellClick}
             aria-expanded={onCardClick ? undefined : open}
             aria-controls={onCardClick ? undefined : `goal-${goal.id}`}
             onPointerDown={handleShellPointerDown}

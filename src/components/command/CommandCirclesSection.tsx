@@ -1,5 +1,7 @@
 "use client";
 
+import { waitForAll } from "@/lib/waitForAll";
+
 import {
   forwardRef,
   useCallback,
@@ -4741,7 +4743,6 @@ export const CommandCirclesSection = forwardRef<
 
   const loadCircles = useCallback(async (signal?: AbortSignal) => {
     try {
-      setIsLoading(true);
       setError(null);
 
       const response = await fetch("/api/circles", {
@@ -4770,7 +4771,7 @@ export const CommandCirclesSection = forwardRef<
         return;
       }
 
-      setCircles([]);
+      if (!signal) throw loadError;
       setError(
         loadError instanceof Error
           ? loadError.message
@@ -4785,7 +4786,6 @@ export const CommandCirclesSection = forwardRef<
 
   const loadIncomingOffers = useCallback(async (signal?: AbortSignal) => {
     try {
-      setIsLoadingOffers(true);
       setOffersError(null);
 
       const response = await fetch("/api/offers", {
@@ -4810,7 +4810,7 @@ export const CommandCirclesSection = forwardRef<
         return;
       }
 
-      setIncomingOffers([]);
+      if (!signal) throw loadError;
       setOffersError(
         loadError instanceof Error
           ? loadError.message
@@ -4824,7 +4824,9 @@ export const CommandCirclesSection = forwardRef<
   }, []);
 
   const refreshCommandData = useCallback(
-    () => Promise.all([loadCircles(), loadIncomingOffers()]).then(() => {}),
+    async () => {
+      await waitForAll([loadCircles(), loadIncomingOffers()]);
+    },
     [loadCircles, loadIncomingOffers],
   );
 

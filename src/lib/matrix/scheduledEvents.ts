@@ -68,7 +68,7 @@ export type TaskRow = Pick<
 >;
 export type GoalRow = Pick<
   Database["public"]["Tables"]["goals"]["Row"],
-  "id" | "name" | "monument_id"
+  "id" | "name" | "monument_id" | "area_id"
 >;
 export type SkillRow = Pick<
   Database["public"]["Tables"]["skills"]["Row"],
@@ -1569,7 +1569,7 @@ export async function loadMatrixScheduledEventsForCreatorDay({
       )
       .eq("user_id", userId)
       .is("circle_id", null),
-    supabase.from("goals").select("id, name, monument_id").eq("user_id", userId),
+    supabase.from("goals").select("id, name, monument_id, area_id").eq("user_id", userId),
     supabase.from("skills").select("id, name, monument_id, icon").eq("user_id", userId),
     timeBlockIds.length
       ? supabase

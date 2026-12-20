@@ -71,7 +71,7 @@ export const MonumentsList = forwardRef<MonumentsListHandle, MonumentsListProps>
     const load = useCallback(
       async (isCancelled: () => boolean = () => false) => {
         if (!supabase) return;
-        setLoading(true);
+
         await supabase.auth.getSession();
         let query = supabase
           .from("monuments")
@@ -90,7 +90,7 @@ export const MonumentsList = forwardRef<MonumentsListHandle, MonumentsListProps>
         if (isCancelled()) return;
 
         if (error) {
-          console.error(error);
+          throw error;
         }
 
         const monumentsData = (data ?? []) as {
@@ -131,8 +131,7 @@ export const MonumentsList = forwardRef<MonumentsListHandle, MonumentsListProps>
         if (isCancelled()) return;
 
         if (goalsError) {
-          console.error(goalsError);
-          return;
+          throw goalsError;
         }
 
         const goalCounts = ((goalsData ?? []) as MonumentGoalCountRow[]).reduce<
@@ -208,7 +207,10 @@ export const MonumentsList = forwardRef<MonumentsListHandle, MonumentsListProps>
 
     useEffect(() => {
       let cancelled = false;
-      void load(() => cancelled);
+      void load(() => cancelled).catch((error) => {
+        console.error(error);
+        if (!cancelled) setLoading(false);
+      });
       return () => {
         cancelled = true;
       };

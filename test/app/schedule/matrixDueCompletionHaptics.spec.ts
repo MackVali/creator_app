@@ -33,6 +33,11 @@ describe("Matrix Due panel completion haptics", () => {
     expect(countOccurrences(block, "void hapticMediumImpact();")).toBe(1);
     expect(haptic).toBeGreaterThan(lock);
     expect(haptic).toBeLessThan(repair);
+    const optimistic = block.indexOf("applyDueOverride(nextDueHabitOverride)");
+    expect(optimistic).toBeGreaterThan(haptic);
+    expect(optimistic).toBeLessThan(repair);
+    expect(block).not.toContain("setState(previousStateForOptimisticRollback)");
+    expect(block).toContain("rollbackOptimisticDueHabitCompletion();");
     expect(block.lastIndexOf("if (!completedToday)", haptic)).toBeGreaterThan(lock);
     expect(block).not.toContain("void hapticComplete();");
   });

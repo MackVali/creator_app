@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useReducedMotion } from "framer-motion";
+import { followAreaReveal } from "./followAreaReveal";
 
 // A fractional grid row follows the intrinsic content size, including any
 // nested task animation. Only an empty → hydrated workspace needs retargeting.
@@ -19,6 +20,7 @@ export function GoalReveal({
   const grid = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const previous = useRef({ open, empty, height: 0 });
+  const interrupted = useRef(false);
   const running = useRef<Animation | null>(null);
 
   useLayoutEffect(() => () => running.current?.cancel(), []);
@@ -48,7 +50,13 @@ export function GoalReveal({
     node.style.gridTemplateRows = open ? "1fr" : "0fr";
     if (open) setPresent(true);
 
+    if (!last.open) interrupted.current = false;
+    const follow = open && !interrupted.current && (!last.open || hydrated)
+      ? followAreaReveal(node, () => { interrupted.current = true; })
+      : undefined;
+
     if (reduced || !node.animate || !height || from === Number(open)) {
+      follow?.finish();
       setPresent(open);
       return;
     }
@@ -64,8 +72,10 @@ export function GoalReveal({
     reveal.onfinish = () => {
       if (running.current !== reveal) return;
       running.current = null;
+      follow?.finish();
       setPresent(open);
     };
+    return follow?.stop;
   }, [open, empty, reduced]);
 
   if (!open && !present) return null;

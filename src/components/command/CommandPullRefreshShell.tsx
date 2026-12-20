@@ -42,7 +42,7 @@ export function CommandPullRefreshShell({
     if (onRefresh) {
       await onRefresh();
     } else {
-      await commandRef.current?.refresh();
+      await commandRef.current?.refresh().catch(console.error);
     }
   }, [commandRef, onRefresh]);
 

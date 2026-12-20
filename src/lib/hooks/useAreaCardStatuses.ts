@@ -1,5 +1,7 @@
 "use client";
 
+import { waitForAll } from "@/lib/waitForAll";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AREA_CARD_STATUS_REFRESH_EVENT } from "@/lib/areas/areaCardStatusEvents";
@@ -179,7 +181,7 @@ export function useAreaCardStatuses({
       .map((habit) => habit.id);
 
     const [currentHabitCompletions, myListCompletions, completedProjects, completedTasks] =
-      await Promise.all([
+      await waitForAll([
         areaHabitIds.length > 0
           ? supabase
               .from("habit_completion_days")
@@ -355,7 +357,6 @@ export function useAreaCardStatuses({
 
       void loadStatuses().catch((error) => {
         console.error("Failed to load Area card statuses", error);
-        setStatuses({});
       });
     };
 
@@ -399,5 +400,5 @@ export function useAreaCardStatuses({
     };
   }, [loadStatuses]);
 
-  return statuses;
+  return { statuses, refresh: loadStatuses };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { waitForAll } from "@/lib/waitForAll";
 import Link from "next/link";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
@@ -25,6 +26,8 @@ import {
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
+  type Ref,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -84,6 +87,12 @@ import {
   startOfDayInTimeZone,
 } from "@/lib/scheduler/timezone";
 import {
+  compareAreaMonumentGroups,
+  createAreaMonumentGrouper,
+  UNLINKED_GROUP_KEY,
+} from "@/lib/matrix/areaMonumentGroups";
+import {
+  type GoalRow,
   buildMatrixEvents as buildSharedMatrixEvents,
   buildMatrixInferredMealMatrixEvents as buildSharedMatrixInferredMealMatrixEvents,
   buildMatrixScheduledEvents as buildSharedMatrixScheduledEvents,
@@ -149,10 +158,6 @@ type ProjectRow = Pick<
 type TaskRow = Pick<
   Database["public"]["Tables"]["tasks"]["Row"],
   "id" | "project_id" | "name" | "stage" | "skill_id" | "priority" | "completed_at"
->;
-type GoalRow = Pick<
-  Database["public"]["Tables"]["goals"]["Row"],
-  "id" | "name" | "monument_id"
 >;
 type SkillRow = Pick<
   Database["public"]["Tables"]["skills"]["Row"],
@@ -303,6 +308,10 @@ type MatrixTodoRowDensity = "default" | "compact";
 type MatrixPresentationMode = "default" | "checkbox-only";
 type MatrixView = "monuments" | "skills" | "blocks" | "types";
 type MatrixScope = "scheduled" | "pinned";
+function matrixCategoryLabel(category: string) {
+  return category === "Monuments" ? "Areas & Monuments" : category;
+}
+
 const DASHBOARD_MATRIX_CATEGORIES = [
   "Time of Day",
   "Blocks",
@@ -342,6 +351,8 @@ type MatrixScheduledCompletionOverride = {
   completedAt: string | null;
 };
 type MatrixDueHabitCompletionOverride = {
+  pendingUndo?: boolean;
+  restore?: Pick<MatrixHabit, "last_completed_at" | "next_due_override" | "dueStatus">;
   completed: boolean;
   completedAt: string | null;
 };
@@ -445,7 +456,6 @@ const initialState: MatrixState = {
   dayLabel: "",
 };
 
-const UNLINKED_GROUP_KEY = "__unlinked__";
 const NO_BLOCK_GROUP_KEY = "__no_block__";
 const MATRIX_TYPE_GROUP_DEFINITIONS: Record<
   MatrixTypeGroupKey,
@@ -528,6 +538,7 @@ type MatrixXpSourceCapture = {
 };
 
 type MatrixDueOccurrenceIdentity = {
+  dayKey: string;
   awardKeyBase: string;
   legacyAwardKeyBase: string;
   completionKey: string;
@@ -581,11 +592,48 @@ function toCreatorXpRect(rect: DOMRect): CreatorXpBurstRect {
   };
 }
 
+const matrixXpSources = new WeakMap<CreatorXpBurstRect, Element>();
+
+function startMatrixTiming(id: string) {
+  if (process.env.NODE_ENV !== "development") return;
+  const start = performance.now();
+  let phaseStart = start;
+  return (phase: string, operation = false) => {
+    const now = performance.now();
+    if (phase === "start") {
+      phaseStart = now;
+      return;
+    }
+    console.debug("[Matrix completion]", id, phase, now - (operation ? phaseStart : start), "ms");
+  };
+}
+
+function matrixHabitDuration(habit: MatrixHabit | null) {
+  const minutes = habit?.duration_minutes;
+  return typeof minutes === "number" && Number.isFinite(minutes)
+    ? Math.max(0, Math.round(minutes))
+    : null;
+}
+
+function prepareMatrixReward(rect: CreatorXpBurstRect | null, skillId: string | undefined) {
+  const element = rect && matrixXpSources.get(rect);
+  const checkbox = element?.querySelector("[data-matrix-checkbox]") ?? element;
+  if (checkbox?.animate && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    checkbox.animate([{ opacity: 0.72 }, { opacity: 1 }], { duration: 160 });
+  }
+  return {
+    skillId,
+    source: () => element?.isConnected ? getUsableMatrixXpRect(element) : element ? null : rect,
+  };
+}
+
 function getUsableMatrixXpRect(element: Element | null) {
   if (!element) return null;
   const rect = element.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
-  return toCreatorXpRect(rect);
+  const captured = toCreatorXpRect(rect);
+  matrixXpSources.set(captured, element);
+  return captured;
 }
 
 function getMatrixXpSourceFromInteraction(
@@ -1223,6 +1271,7 @@ function applyMatrixDueHabitCompletionOverridesToItems(
   const updateHabit = (habit: MatrixHabit): MatrixHabit | null => {
     const override = overrides.get(habit.id);
     if (!override) return habit;
+    if (override.restore) return { ...habit, ...override.restore };
 
     if (override.completed) {
       return {
@@ -1239,7 +1288,7 @@ function applyMatrixDueHabitCompletionOverridesToItems(
     }
 
     const dueStatus = getMatrixHabitDueStatus(habit, displayDate, timeZone);
-    return dueStatus.isDue
+    return dueStatus.isDue || override.pendingUndo
       ? {
           ...habit,
           dueStatus,
@@ -1250,6 +1299,7 @@ function applyMatrixDueHabitCompletionOverridesToItems(
   return items.flatMap((item): MatrixDueItem[] => {
     if (item.kind === "habit") {
       const habit = updateHabit(item.habit);
+      if (habit === item.habit) return [item];
       return habit
         ? [
             {
@@ -1263,8 +1313,10 @@ function applyMatrixDueHabitCompletionOverridesToItems(
         : [];
     }
 
+    if (!item.routine.habits.some((child) => overrides.has(child.sourceHabit.id))) return [item];
     const habits = item.routine.habits.flatMap((routineHabit) => {
       const sourceHabit = updateHabit(routineHabit.sourceHabit);
+      if (sourceHabit === routineHabit.sourceHabit) return [routineHabit];
       return sourceHabit
         ? [
             {
@@ -1942,41 +1994,6 @@ function groupByType<T extends { skillIds: string[] }>({
     }));
 }
 
-function groupByMonument<T extends { monumentId: string | null }>({
-  items,
-  monuments,
-}: {
-  items: T[];
-  monuments: Monument[];
-}): MonumentGroup<T>[] {
-  const monumentLookup = new Map(
-    monuments.map((monument) => [monument.id, monument])
-  );
-  const groupLookup = new Map<string, MonumentGroup<T>>();
-
-  for (const item of items) {
-    const monument = item.monumentId ? monumentLookup.get(item.monumentId) : null;
-    const key = monument?.id ?? UNLINKED_GROUP_KEY;
-    const existing = groupLookup.get(key);
-    if (existing) {
-      existing.items.push(item);
-      continue;
-    }
-    groupLookup.set(key, {
-      key,
-      title: monument?.title ?? "Unlinked",
-      emoji: monument?.emoji ?? null,
-      items: [item],
-    });
-  }
-
-  return Array.from(groupLookup.values()).sort((a, b) => {
-    if (a.key === UNLINKED_GROUP_KEY) return 1;
-    if (b.key === UNLINKED_GROUP_KEY) return -1;
-    return a.title.localeCompare(b.title);
-  });
-}
-
 function getBlockEnergyLevel({
   event,
   dayTypeTimeBlockById,
@@ -2114,7 +2131,7 @@ function mergeMatrixMonumentGroups({
     if (a.sortValue || b.sortValue) {
       return compareMatrixTimeBlockStarts(a.sortValue, b.sortValue);
     }
-    return a.title.localeCompare(b.title);
+    return compareAreaMonumentGroups(a, b);
   });
 }
 
@@ -2508,7 +2525,7 @@ function MatrixTodoRow({
             '[data-creator-xp-source="matrix-card"]'
           );
           onToggle({
-            rect: getUsableMatrixXpRect(sourceRow),
+            rect: getUsableMatrixXpRect(sourceRow ?? event.currentTarget.parentElement),
             origin: "card",
           });
         }}
@@ -5380,14 +5397,14 @@ function MatrixSettingsTray({
               DASHBOARD_MATRIX_CATEGORIES.map((category) => (
                 <MatrixViewPill
                   key={category}
-                  label={category}
+                  label={matrixCategoryLabel(category)}
                   selected={dashboardCategory === category}
                   onClick={() => onDashboardCategoryChange(category)}
                 />
               ))
             ) : <>
             <MatrixViewPill
-              label="Monuments"
+              label={matrixCategoryLabel("Monuments")}
               selected={activeView === "monuments"}
               onClick={() => onViewChange("monuments")}
             />
@@ -6769,13 +6786,29 @@ function MatrixGridCarousel({
   );
 }
 
+export type MatrixRefreshHandle = {
+  // Finalize retention only after the rest of the dashboard also succeeded.
+  refresh: () => Promise<(() => void) | undefined>;
+};
+
+function settledOverrides<T>(overrides: Map<string, T>, pending: Set<string>) {
+  return new Map([...overrides].filter(([id]) => !pending.has(id)));
+}
+
+function withoutSnapshot<T>(current: Map<string, T>, snapshot?: Map<string, T>) {
+  if (!snapshot) return current;
+  return new Map([...current].filter(([id, value]) => snapshot.get(id) !== value));
+}
+
 export function MatrixContent({
+  refreshRef,
   variant = "page",
   initialCardDensity,
   todoRowDensity = "default",
   presentationMode = "default",
   settingsTriggerTarget,
 }: {
+  refreshRef?: Ref<MatrixRefreshHandle>;
   variant?: "page" | "sheet" | "dashboard";
   initialCardDensity?: MatrixCardDensity;
   todoRowDensity?: MatrixTodoRowDensity;
@@ -6802,10 +6835,13 @@ export function MatrixContent({
   const [dashboardGroupIndexes, setDashboardGroupIndexes] = useState<Record<string, number>>({});
   const [dashboardNow, setDashboardNow] = useState(() => new Date());
   const dashboardCarouselRef = useRef<HTMLDivElement | null>(null);
+  const positionedCarousel = useRef<HTMLDivElement | null>(null);
   const dashboardPreferenceReady =
     variant !== "dashboard" ||
     dashboardPreferenceLoadedForUser === (user?.id ?? null);
   const [matrixScope, setMatrixScope] = useState<MatrixScope>("scheduled");
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const dashboardHolds = useRef({ scheduled: new Map<string, symbol>(), due: new Map<string, symbol>() });
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [isMatrixTrayOpen, setIsMatrixTrayOpen] = useState(false);
   const [matrixTrayHeight, setMatrixTrayHeight] = useState(0);
@@ -6903,11 +6939,16 @@ export function MatrixContent({
     }));
   }, []);
 
-  useEffect(() => {
+  const pendingFeedback = useRef<NonNullable<ReturnType<typeof startMatrixTiming>>[]>([]);
+  useLayoutEffect(() => {
     matrixStateRef.current = state;
+    for (const mark of pendingFeedback.current.splice(0)) {
+      mark("optimistic commit");
+      requestAnimationFrame(() => mark("first feedback frame"));
+    }
   }, [state]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeCreatorDayRef.current = activeCreatorDay;
   }, [activeCreatorDay]);
 
@@ -6922,6 +6963,7 @@ export function MatrixContent({
       if (!uniqueItemIds.length) return;
 
       for (const itemId of uniqueItemIds) {
+        dashboardHolds.current[scope].delete(itemId);
         const timerKey = getMatrixReorderHoldTimerKey(scope, itemId);
         const timer = matrixReorderHoldTimeoutsRef.current.get(timerKey);
         if (timer) clearTimeout(timer);
@@ -6971,6 +7013,11 @@ export function MatrixContent({
         };
       });
 
+      if (variant === "dashboard") {
+        for (const id of uniqueItemIds) dashboardHolds.current[scope].set(id, Symbol());
+        return;
+      }
+
       for (const itemId of uniqueItemIds) {
         const timerKey = getMatrixReorderHoldTimerKey(scope, itemId);
         const existingTimer =
@@ -6996,7 +7043,7 @@ export function MatrixContent({
         matrixReorderHoldTimeoutsRef.current.set(timerKey, timer);
       }
     },
-    [getMatrixReorderHoldTimerKey]
+    [getMatrixReorderHoldTimerKey, variant]
   );
 
   const getScheduledCompletionHoldIds = useCallback((instanceId: string) => {
@@ -7150,6 +7197,7 @@ export function MatrixContent({
             const awardKeyBase = `matrix_due:routine:${routineId}:habit:${habitId}:day:${dayKey}:child:${routineChildId}${positionPart}`;
 
             return {
+              dayKey,
               awardKeyBase,
               legacyAwardKeyBase,
               completionKey: awardKeyBase,
@@ -7166,6 +7214,7 @@ export function MatrixContent({
       const cardId = standaloneCardId ?? habitId;
       const awardKeyBase = `matrix_due:habit:${habitId}:day:${dayKey}:card:${cardId}`;
       return {
+        dayKey,
         awardKeyBase,
         legacyAwardKeyBase,
         completionKey: awardKeyBase,
@@ -7314,7 +7363,8 @@ export function MatrixContent({
     async (
       event: MatrixEvent | null,
       completedAt: string,
-      sourceRect?: CreatorXpBurstRect | null,
+      reward: ReturnType<typeof prepareMatrixReward>,
+      mark: ReturnType<typeof startMatrixTiming>,
       sourceOrigin?: CreatorXpBurstSourceOrigin
     ): Promise<MatrixXpAwardOutcome> => {
       if (!event) {
@@ -7492,9 +7542,8 @@ export function MatrixContent({
           surge,
           scheduleInstanceId: event.instance.id,
           completedAt,
-          sourceRect,
+          matrix: { ...reward, mark },
           sourceOrigin,
-          amount,
           kind: "schedule_instance_complete",
           burstId: `matrix:${event.instance.id}:${completedAt}`,
           topOffsetPx: 72,
@@ -7518,6 +7567,8 @@ export function MatrixContent({
               ? error.message
               : "Failed to award XP for Matrix scheduled completion",
         };
+      } finally {
+        mark?.("XP award", true);
       }
     },
     [timeZone]
@@ -7529,6 +7580,7 @@ export function MatrixContent({
       nextStatus: ScheduleInstance["status"],
       options?: MatrixScheduledCompletionOptions
     ) => {
+      const mark = startMatrixTiming(instanceId);
       if (!user?.id) {
         void hapticWarningPattern();
         return false;
@@ -7560,7 +7612,9 @@ export function MatrixContent({
           matrixStateRef.current,
           instanceId
         );
-        const scheduledDiagnosticKeys = getScheduledCompletionHoldIds(instanceId).map(
+        if (eventBeforeCompletion?.instance.status === persistedStatus) return false;
+        const heldItemIds = getScheduledCompletionHoldIds(instanceId);
+        const scheduledDiagnosticKeys = heldItemIds.map(
           (itemId) => getMatrixXpDiagnosticKey("scheduled", itemId)
         );
         if (!scheduledDiagnosticKeys.includes(getMatrixXpDiagnosticKey("scheduled", instanceId))) {
@@ -7600,6 +7654,7 @@ export function MatrixContent({
           options?.hapticOnComplete !== false
         ) {
           void hapticMediumImpact();
+          mark?.("haptic");
         }
 
         const scheduledXpKind = getMatrixScheduledXpKind(eventBeforeCompletion);
@@ -7618,18 +7673,20 @@ export function MatrixContent({
             : "scheduled";
         const previousCompletedAt =
           eventBeforeCompletion?.instance.completed_at ?? null;
-        const heldItemIds = getScheduledCompletionHoldIds(instanceId);
         const nextCompletionOverride: MatrixScheduledCompletionOverride = {
           status: persistedStatus,
           completedAt,
         };
+        const previousOverride = scheduledCompletionOverridesRef.current.get(instanceId);
         rollbackScheduledCompletionState = () => {
-          scheduledCompletionOverridesRef.current.delete(instanceId);
+          if (scheduledCompletionOverridesRef.current.get(instanceId) !== nextCompletionOverride) return;
+          if (previousOverride) scheduledCompletionOverridesRef.current.set(instanceId, previousOverride);
+          else scheduledCompletionOverridesRef.current.delete(instanceId);
           applyScheduledCompletionOverride(instanceId, {
             status: previousStatus,
             completedAt: previousCompletedAt,
           });
-          if (previousStatus === "completed") {
+          if (previousStatus === "completed" && (variant !== "dashboard" || previousOverride)) {
             holdMatrixReorderItems("scheduled", heldItemIds);
           } else {
             releaseMatrixReorderHold("scheduled", heldItemIds);
@@ -7647,12 +7704,18 @@ export function MatrixContent({
           releaseMatrixReorderHold("scheduled", heldItemIds);
         }
 
+        if (mark) pendingFeedback.current.push(mark);
+        const reward = persistedStatus === "completed"
+          ? prepareMatrixReward(options?.xpSourceRect ?? null, eventBeforeCompletion?.skillIds[0])
+          : null;
         let repairResult: MatrixXpReverseOutcome | null = null;
         if (persistedStatus === "completed" && scheduledOccurrenceStem) {
+          mark?.("start");
           repairResult = await reverseMatrixXpOccurrence(
             scheduledOccurrenceStem,
             scheduledLegacyOccurrenceStems
           );
+          mark?.("XP repair", true);
           if (!repairResult.ok) {
             setScheduledDiagnostics(
               {
@@ -7673,6 +7736,7 @@ export function MatrixContent({
             return false;
           }
         }
+        mark?.("start");
         const result = await updateInstanceStatus(
           instanceId,
           persistedStatus,
@@ -7682,14 +7746,15 @@ export function MatrixContent({
           supabase as unknown as Parameters<typeof updateInstanceStatus>[3]
         );
 
-        if (result.error) {
-          console.error("Failed to toggle scheduled Matrix Event", result.error);
+        if (result.error || !result.data) {
+          mark?.("persistence", true);
+          console.error("Failed to toggle scheduled Matrix Event", result.error ?? "No matching instance");
           rollbackScheduledCompletionState();
           void hapticErrorPattern();
           return false;
         }
 
-        if (persistedStatus === "completed" && completedAt) {
+        if (persistedStatus === "completed" && completedAt && reward) {
           const habitCompletionResult =
             await recordMatrixScheduledHabitCompletion({
               instance: eventBeforeCompletion?.instance ?? null,
@@ -7697,6 +7762,7 @@ export function MatrixContent({
               completedAt,
               timeZone,
             });
+          mark?.("persistence", true);
           if (!habitCompletionResult.ok) {
             console.error(
               "Failed to persist Matrix scheduled Habit completion",
@@ -7725,10 +7791,12 @@ export function MatrixContent({
           }
 
           dispatchCreatorXpBurstStatus("XP: matrix completion");
+          mark?.("start");
           const xpResult = await dispatchMatrixScheduledXpReward(
             eventBeforeCompletion,
             completedAt,
-            options?.xpSourceRect ?? null,
+            reward,
+            mark,
             options?.xpSourceOrigin
           );
           setScheduledDiagnostics(
@@ -7771,10 +7839,13 @@ export function MatrixContent({
             return false;
           }
         } else if (persistedStatus !== "completed" && scheduledOccurrenceStem) {
+          mark?.("persistence", true);
+          mark?.("start");
           const reverseResult = await reverseMatrixXpOccurrence(
             scheduledOccurrenceStem,
             scheduledLegacyOccurrenceStems
           );
+          mark?.("XP reverse", true);
           setScheduledDiagnostics(
             {
               ...buildScheduledXpDiagnostic(
@@ -7812,108 +7883,6 @@ export function MatrixContent({
           }
         }
 
-        const updateScheduledEventGroups = (
-          groups: MonumentGroup<MatrixEvent>[]
-        ) =>
-          groups.map((group) => ({
-            ...group,
-            items: group.items.map((event) => {
-              const nextEvent =
-                event.instance.id === instanceId
-                  ? {
-                      ...event,
-                      instance: {
-                        ...event.instance,
-                        status: persistedStatus,
-                        completed_at: completedAt,
-                      },
-                    }
-                  : event;
-
-              const nextProjectTasks = nextEvent.projectTasks.map((task) => {
-                if (task.sourceInstance.id !== instanceId) return task;
-
-                const sourceInstance = {
-                  ...task.sourceInstance,
-                  status: persistedStatus,
-                  completed_at: completedAt,
-                };
-
-                return {
-                  ...task,
-                  completed: persistedStatus === "completed",
-                  sourceInstance,
-                };
-              });
-              const projectTasksChanged = nextProjectTasks.some(
-                (task, index) => task !== nextEvent.projectTasks[index]
-              );
-              const nextEventWithProjectTasks = projectTasksChanged
-                ? {
-                    ...nextEvent,
-                    instance: {
-                      ...nextEvent.instance,
-                      status: nextProjectTasks.every((task) => task.completed)
-                        ? "completed"
-                        : "scheduled",
-                      completed_at: nextProjectTasks.every((task) => task.completed)
-                        ? (nextProjectTasks
-                            .map((task) => task.sourceInstance.completed_at)
-                            .filter((value): value is string => Boolean(value))
-                            .sort()
-                            .at(-1) ?? null)
-                        : null,
-                    },
-                    projectTasks: nextProjectTasks,
-                  }
-                : nextEvent;
-
-              if (!nextEventWithProjectTasks.routine) return nextEventWithProjectTasks;
-
-              const nextHabits = nextEventWithProjectTasks.routine.habits.map((habit) => {
-                if (habit.sourceInstance?.id !== instanceId) return habit;
-
-                const sourceInstance = {
-                  ...habit.sourceInstance,
-                  status: persistedStatus,
-                  completed_at: completedAt,
-                };
-
-                return {
-                  ...habit,
-                  dueLabel: getMatrixScheduledHabitLabel(nextStatus),
-                  completed: isMatrixScheduledRoutineHabitCompleted({
-                    sourceInstance,
-                  }),
-                  sourceInstance,
-                };
-              });
-
-              return {
-                ...nextEventWithProjectTasks,
-                routine: {
-                  ...nextEventWithProjectTasks.routine,
-                  habits: nextHabits,
-                  completed: isMatrixScheduledRoutineCompleted(nextHabits),
-                },
-              };
-            }),
-          }));
-
-        setState((current) => ({
-          ...current,
-          eventGroups: updateScheduledEventGroups(current.eventGroups),
-          skillEventGroups: updateScheduledEventGroups(
-            current.skillEventGroups
-          ),
-          blockEventGroups: updateScheduledEventGroups(
-            current.blockEventGroups
-          ),
-          typeEventGroups: updateScheduledEventGroups(
-            current.typeEventGroups
-          ),
-        }));
-
         return true;
       } catch (error) {
         console.error("Failed to toggle scheduled Matrix Event", error);
@@ -7932,6 +7901,7 @@ export function MatrixContent({
     },
     [
       applyScheduledCompletionOverride,
+      variant,
       getScheduledCompletionHoldIds,
       buildScheduledXpDiagnostic,
       dispatchMatrixScheduledXpReward,
@@ -8105,6 +8075,7 @@ export function MatrixContent({
           }),
         }));
 
+      if (variant === "dashboard") holdMatrixReorderItems("scheduled", [syntheticEventId]);
       setState((current) => ({
         ...current,
         eventGroups: updateScheduledEventGroups(current.eventGroups),
@@ -8113,7 +8084,7 @@ export function MatrixContent({
         typeEventGroups: updateScheduledEventGroups(current.typeEventGroups),
       }));
     },
-    []
+    [holdMatrixReorderItems, variant]
   );
 
   const openInferredMealNutritionLog = useCallback(
@@ -8332,7 +8303,8 @@ export function MatrixContent({
       habit: MatrixHabit | null,
       completedAt: string,
       occurrence: MatrixDueOccurrenceIdentity,
-      sourceRect?: CreatorXpBurstRect | null,
+      reward: ReturnType<typeof prepareMatrixReward>,
+      mark: ReturnType<typeof startMatrixTiming>,
       sourceOrigin?: CreatorXpBurstSourceOrigin
     ): Promise<MatrixXpAwardOutcome> => {
       if (!habit?.id) {
@@ -8358,13 +8330,9 @@ export function MatrixContent({
         };
       }
 
-      const dayKey = activeCreatorDayRef.current.creatorDayDate;
+      const dayKey = occurrence.dayKey;
       const amount = MATRIX_XP_AWARD_AMOUNTS.HABIT;
-      const durationMin =
-        typeof habit.duration_minutes === "number" &&
-        Number.isFinite(habit.duration_minutes)
-          ? Math.max(0, Math.round(habit.duration_minutes))
-          : null;
+      const durationMin = matrixHabitDuration(habit);
       const body: Record<string, unknown> = {
         kind: "habit",
         amount,
@@ -8462,9 +8430,8 @@ export function MatrixContent({
         dispatchCreatorXpRewardVisual({
           surge: result.surge,
           completedAt,
-          sourceRect,
+          matrix: { ...reward, mark },
           sourceOrigin,
-          amount,
           kind: "xp_reward",
           burstId: `matrix:${occurrence.awardKeyBase}:${completedAt}`,
           topOffsetPx: 72,
@@ -8494,6 +8461,8 @@ export function MatrixContent({
               ? error.message
               : "Failed to award XP for Matrix due habit completion",
         };
+      } finally {
+        mark?.("XP award", true);
       }
     },
     [timeZone]
@@ -8505,6 +8474,7 @@ export function MatrixContent({
       completedToday: boolean,
       source?: MatrixXpSourceCapture | null
     ) => {
+      const mark = startMatrixTiming(habitId);
       if (!user?.id) return false;
 
       const habit = findMatrixHabit(habitId);
@@ -8526,10 +8496,13 @@ export function MatrixContent({
       }
 
       if (completingDueHabitIdsRef.current.has(habitId)) return false;
+      if (habit && isMatrixDueHabitCompleted(habit) !== completedToday) return false;
+      if (!habit && completedToday) return false;
+      const heldItemIds = getDueCompletionHoldIds(habitId);
       const dueDiagnosticKeys = new Set<string>([
         getMatrixXpDiagnosticKey("due", habitId),
       ]);
-      for (const itemId of getDueCompletionHoldIds(habitId)) {
+      for (const itemId of heldItemIds) {
         if (itemId.startsWith("routine:")) {
           dueDiagnosticKeys.add(
             getMatrixXpDiagnosticKey("routine", itemId.slice("routine:".length))
@@ -8575,115 +8548,46 @@ export function MatrixContent({
         return nextIds;
       });
 
-      let previousStateForOptimisticRollback: MatrixState | null = null;
-      const applyOptimisticDueHabitCompletion = (
-        isCompleted: boolean,
-        completedAt: string
-      ) => {
-        previousStateForOptimisticRollback = matrixStateRef.current;
-        const displayDate = getMatrixCreatorDayDisplayDate(
-          activeCreatorDayRef.current
-        );
-
-        setState((current) => {
-          const updateHabitInGroups = (
-            groups: MonumentGroup<MatrixDueItem>[]
-          ) =>
-            groups.map((group) => ({
-              ...group,
-              items: group.items.map((item) => {
-                const updateHabit = (matrixHabit: MatrixHabit) => {
-                  if (matrixHabit.id !== habitId) return matrixHabit;
-
-                  if (isCompleted) {
-                    return {
-                      ...matrixHabit,
-                      last_completed_at: completedAt,
-                      next_due_override: null,
-                      dueStatus: {
-                        isDue: true,
-                        isOverdue: false,
-                        isCompletedToday: true,
-                        label: "COMPLETE" as const,
-                      },
-                    };
-                  }
-
-                  return {
-                    ...matrixHabit,
-                    dueStatus: getMatrixHabitDueStatus(
-                      matrixHabit,
-                      displayDate,
-                      timeZone
-                    ),
-                  };
-                };
-
-                if (item.kind === "habit") {
-                  const updatedHabit = updateHabit(item.habit);
-                  return {
-                    ...item,
-                    habit: updatedHabit,
-                    name: updatedHabit.name,
-                    monumentId: updatedHabit.monumentId,
-                    skillIds: updatedHabit.skillIds,
-                  };
-                }
-
-                const updatedRoutineHabits = item.routine.habits.map(
-                  (routineHabit): MatrixRoutineHabit => {
-                    const updatedHabit = updateHabit(routineHabit.sourceHabit);
-                    return {
-                      ...routineHabit,
-                      dueLabel: updatedHabit.dueStatus?.label ?? null,
-                      completed: isMatrixDueHabitCompleted(updatedHabit),
-                      sourceHabit: updatedHabit,
-                      durationMinutes: updatedHabit.duration_minutes,
-                    };
-                  }
-                );
-
-                return {
-                  ...item,
-                  routine: {
-                    ...item.routine,
-                    habits: updatedRoutineHabits,
-                    completed:
-                      getMatrixRoutineProgress(updatedRoutineHabits).isComplete,
-                  },
-                };
-              }),
-            }));
-
-          return {
-            ...current,
-            unscheduledDueHabitGroups: updateHabitInGroups(
-              current.unscheduledDueHabitGroups
+      const previousOverride = dueHabitCompletionOverridesRef.current.get(habitId);
+      const displayDate = getMatrixCreatorDayDisplayDate(activeCreatorDayRef.current);
+      const applyDueOverride = (override: MatrixDueHabitCompletionOverride) => {
+        const overrides = new Map([[habitId, override]]);
+        const update = (groups: MonumentGroup<MatrixDueItem>[]) =>
+          groups.map((group) => ({
+            ...group,
+            items: applyMatrixDueHabitCompletionOverridesToItems(
+              group.items, overrides, displayDate, timeZone
             ),
-            skillUnscheduledDueHabitGroups: updateHabitInGroups(
-              current.skillUnscheduledDueHabitGroups
-            ),
-            blockUnscheduledDueHabitGroups: updateHabitInGroups(
-              current.blockUnscheduledDueHabitGroups
-            ),
-            typeUnscheduledDueHabitGroups: updateHabitInGroups(
-              current.typeUnscheduledDueHabitGroups
-            ),
-          };
-        });
+          })).filter((group) => group.items.length);
+        setState((current) => ({
+          ...current,
+          unscheduledDueHabitGroups: update(current.unscheduledDueHabitGroups),
+          skillUnscheduledDueHabitGroups: update(current.skillUnscheduledDueHabitGroups),
+          blockUnscheduledDueHabitGroups: update(current.blockUnscheduledDueHabitGroups),
+          typeUnscheduledDueHabitGroups: update(current.typeUnscheduledDueHabitGroups),
+        }));
       };
       const rollbackOptimisticDueHabitCompletion = () => {
-        if (previousStateForOptimisticRollback) {
-          setState(previousStateForOptimisticRollback);
-          previousStateForOptimisticRollback = null;
-        }
+        if (!habit || activeCreatorDayRef.current.creatorDayDate !== creatorDayDate) return;
+        if (previousOverride) dueHabitCompletionOverridesRef.current.set(habitId, previousOverride);
+        else dueHabitCompletionOverridesRef.current.delete(habitId);
+        applyDueOverride({
+          completed: completedToday,
+          completedAt: habit.last_completed_at,
+          restore: {
+            last_completed_at: habit.last_completed_at,
+            next_due_override: habit.next_due_override,
+            dueStatus: habit.dueStatus,
+          },
+        });
+        if (!completedToday) releaseMatrixReorderHold("due", heldItemIds);
       };
 
       let pendingCompletionKey: string | null = null;
       try {
         const action = completedToday ? "undo" : "complete";
         const completedAt = new Date().toISOString();
-        const dayKey = activeCreatorDayRef.current.creatorDayDate;
+        const dayKey = creatorDayDate;
         const completionKey = buildMatrixHabitCompletionKey(habitId, dayKey);
         if (pendingDueHabitCompletionKeysRef.current.has(completionKey)) {
           return false;
@@ -8693,19 +8597,31 @@ export function MatrixContent({
 
         if (!completedToday) {
           void hapticMediumImpact();
+          mark?.("haptic");
         }
         const nextDueHabitOverride: MatrixDueHabitCompletionOverride = {
+          pendingUndo: completedToday,
           completed: !completedToday,
           completedAt: !completedToday ? completedAt : null,
         };
+        dueHabitCompletionOverridesRef.current.set(habitId, nextDueHabitOverride);
+        applyDueOverride(nextDueHabitOverride);
+        if (mark) pendingFeedback.current.push(mark);
+        if (!completedToday) holdMatrixReorderItems("due", heldItemIds);
+        const reward = !completedToday
+          ? prepareMatrixReward(source?.rect ?? null, habit?.skillIds[0])
+          : null;
         const occurrence = getDueOccurrenceIdentity(habitId, dayKey);
         let repairResult: MatrixXpReverseOutcome | null = null;
         if (!completedToday) {
+          mark?.("start");
           repairResult = await reverseMatrixXpOccurrence(
             occurrence.awardKeyBase,
             [occurrence.legacyAwardKeyBase]
           );
+          mark?.("XP repair", true);
           if (!repairResult.ok) {
+            rollbackOptimisticDueHabitCompletion();
             setDueDiagnostics(
               {
                 ...buildDueHabitXpDiagnostic(
@@ -8724,11 +8640,7 @@ export function MatrixContent({
             return false;
           }
         }
-        dueHabitCompletionOverridesRef.current.set(
-          habitId,
-          nextDueHabitOverride
-        );
-        applyOptimisticDueHabitCompletion(!completedToday, completedAt);
+        mark?.("start");
         const response = await fetch("/api/habits/completion", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -8736,22 +8648,26 @@ export function MatrixContent({
             habitId,
             completedAt,
             timeZone,
+            durationMin: matrixHabitDuration(habit),
             action,
           }),
         });
 
+        mark?.("persistence", true);
         if (!response.ok) {
           throw new Error(
             `Habit completion toggle failed with status ${response.status}`
           );
         }
 
-        if (!completedToday) {
+        mark?.("start");
+        if (!completedToday && reward) {
           const xpResult = await dispatchMatrixDueHabitXpReward(
             habit,
             completedAt,
             occurrence,
-            source?.rect ?? null,
+            reward,
+            mark,
             source?.origin
           );
           setDueDiagnostics(
@@ -8777,7 +8693,6 @@ export function MatrixContent({
             xpResult.status !== "deduped" &&
             xpResult.inserted !== true;
           if (shouldRollbackCompletion) {
-            dueHabitCompletionOverridesRef.current.delete(habitId);
             await fetch("/api/habits/completion", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -8802,6 +8717,7 @@ export function MatrixContent({
             occurrence.awardKeyBase,
             [occurrence.legacyAwardKeyBase]
           );
+          mark?.("XP reverse", true);
           setDueDiagnostics(
             {
               ...buildDueHabitXpDiagnostic(
@@ -8817,7 +8733,6 @@ export function MatrixContent({
             reverseResult.status
           );
           if (!reverseResult.ok) {
-            dueHabitCompletionOverridesRef.current.delete(habitId);
             await fetch("/api/habits/completion", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -8839,161 +8754,27 @@ export function MatrixContent({
           }
         }
 
-        const heldItemIds = getDueCompletionHoldIds(habitId);
-        if (completedToday) {
+        if (completedToday && activeCreatorDayRef.current.creatorDayDate === dayKey) {
+          const confirmed = { ...nextDueHabitOverride, pendingUndo: false };
+          dueHabitCompletionOverridesRef.current.set(habitId, confirmed);
+          applyDueOverride(confirmed);
           releaseMatrixReorderHold("due", heldItemIds);
-        } else {
-          holdMatrixReorderItems("due", heldItemIds);
         }
-
-        setState((current) => {
-          const updateHabitInGroups = (
-            groups: MonumentGroup<MatrixDueItem>[]
-          ) => {
-            return groups
-              .map((group) => {
-                const items = group.items.flatMap((item): MatrixDueItem[] => {
-                  const updateHabit = (habit: MatrixHabit) => {
-                    if (habit.id !== habitId) return habit;
-
-                    if (!completedToday) {
-                      return {
-                        ...habit,
-                        last_completed_at: completedAt,
-                        next_due_override: null,
-                        dueStatus: {
-                          isDue: true,
-                          isOverdue: false,
-                          isCompletedToday: true,
-                          label: "COMPLETE" as const,
-                        },
-                      };
-                    }
-
-                    const undoneHabit = {
-                      ...habit,
-                    };
-                    const dueStatus = getMatrixHabitDueStatus(
-                      undoneHabit,
-                      getMatrixCreatorDayDisplayDate(
-                        activeCreatorDayRef.current
-                      ),
-                      timeZone
-                    );
-
-                    return dueStatus.isDue
-                      ? {
-                          ...undoneHabit,
-                          dueStatus,
-                        }
-                      : null;
-                  };
-
-                  if (item.kind === "habit") {
-                    const updatedHabit = updateHabit(item.habit);
-                    return updatedHabit
-                      ? [
-                          {
-                            ...item,
-                            habit: updatedHabit,
-                            name: updatedHabit.name,
-                            monumentId: updatedHabit.monumentId,
-                            skillIds: updatedHabit.skillIds,
-                          },
-                        ]
-                      : [];
-                  }
-
-                  const updatedRoutineHabits = item.routine.habits.flatMap(
-                    (routineHabit): MatrixRoutineHabit[] => {
-                      const updatedHabit = updateHabit(
-                        routineHabit.sourceHabit
-                      );
-                      if (!updatedHabit) return [];
-
-                      return [
-                        {
-                          ...routineHabit,
-                          dueLabel: updatedHabit.dueStatus?.label ?? null,
-                          completed: isMatrixDueHabitCompleted(updatedHabit),
-                          sourceHabit: updatedHabit,
-                          durationMinutes: updatedHabit.duration_minutes,
-                        },
-                      ];
-                    }
-                  );
-
-                  if (updatedRoutineHabits.length === 0) return [];
-
-                  const totalDuration = updatedRoutineHabits.reduce(
-                    (sum, routineHabit) => {
-                      const duration = routineHabit.durationMinutes;
-                      return typeof duration === "number" &&
-                        Number.isFinite(duration)
-                        ? sum + duration
-                        : sum;
-                    },
-                    0
-                  );
-
-                  return [
-                    {
-                      ...item,
-                      routine: {
-                        ...item.routine,
-                        habits: updatedRoutineHabits,
-                        completed:
-                          getMatrixRoutineProgress(updatedRoutineHabits)
-                            .isComplete,
-                        dueHabitCount: updatedRoutineHabits.length,
-                        totalDueDurationMinutes:
-                          totalDuration > 0 ? totalDuration : null,
-                      },
-                    },
-                  ];
-                });
-
-                return {
-                  ...group,
-                  items,
-                };
-              })
-              .filter((group) => group.items.length > 0);
-          };
-
-          return {
-            ...current,
-            unscheduledDueHabitGroups: updateHabitInGroups(
-              current.unscheduledDueHabitGroups
-            ),
-            skillUnscheduledDueHabitGroups: updateHabitInGroups(
-              current.skillUnscheduledDueHabitGroups
-            ),
-            blockUnscheduledDueHabitGroups: updateHabitInGroups(
-              current.blockUnscheduledDueHabitGroups
-            ),
-            typeUnscheduledDueHabitGroups: updateHabitInGroups(
-              current.typeUnscheduledDueHabitGroups
-            ),
-          };
-        });
         return true;
       } catch (error) {
-        console.error("Failed to toggle due Matrix habit", error);
-        dueHabitCompletionOverridesRef.current.delete(habitId);
+        console.error("Failed to toggle Matrix due habit", error);
         rollbackOptimisticDueHabitCompletion();
         return false;
       } finally {
-        completingDueHabitIdsRef.current.delete(habitId);
-        if (pendingCompletionKey) {
-          pendingDueHabitCompletionKeysRef.current.delete(pendingCompletionKey);
+        if (activeCreatorDayRef.current.creatorDayDate === creatorDayDate) {
+          completingDueHabitIdsRef.current.delete(habitId);
+          setCompletingDueHabitIds((currentIds) => {
+            const nextIds = new Set(currentIds);
+            nextIds.delete(habitId);
+            return nextIds;
+          });
         }
-        setCompletingDueHabitIds((currentIds) => {
-          if (!currentIds.has(habitId)) return currentIds;
-          const nextIds = new Set(currentIds);
-          nextIds.delete(habitId);
-          return nextIds;
-        });
+        if (pendingCompletionKey) pendingDueHabitCompletionKeysRef.current.delete(pendingCompletionKey);
       }
     },
     [
@@ -9010,10 +8791,6 @@ export function MatrixContent({
       user?.id,
     ]
   );
-
-  const handlePullRefresh = useCallback(async () => {
-    setRefreshVersion((current) => current + 1);
-  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -9042,20 +8819,21 @@ export function MatrixContent({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    dashboardHolds.current.scheduled.clear();
+    dashboardHolds.current.due.clear();
+    setExpandedGroups(new Set());
     pendingDueHabitCompletionKeysRef.current.clear();
     completingDueHabitIdsRef.current.clear();
-    pendingScheduledCompletionIdsRef.current.clear();
     scheduledCompletionOverridesRef.current.clear();
     dueHabitCompletionOverridesRef.current.clear();
     setCompletingDueHabitIds(new Set());
-    setCompletingScheduledEventIds(new Set());
     setHeldMatrixReorderItemIds((current) => ({
       ...current,
       scheduled: new Set(),
       due: new Set(),
     }));
-  }, [activeCreatorDay.creatorDayDate]);
+  }, [activeCreatorDay.creatorDayDate, user?.id]);
 
   const revalidateMatrixCreatorDay = useCallback(() => {
     const nextCreatorDay = resolveMatrixCreatorDay(timeZone);
@@ -9104,25 +8882,48 @@ export function MatrixContent({
     };
   }, [revalidateMatrixCreatorDay]);
 
-  useEffect(() => {
-    if (!user?.id) return;
+  const requestMatrix = useCallback((pull = false) => {
+    if (!user?.id) return Promise.resolve(undefined);
 
     const userId = user.id;
-    let cancelled = false;
+    // Only retire overrides that were settled before this read started.
+    // Identity checks protect a later undo or re-completion of the same item.
+    const scheduledSnapshot = pull
+      ? settledOverrides(scheduledCompletionOverridesRef.current, pendingScheduledCompletionIdsRef.current)
+      : undefined;
+    const dueSnapshot = pull
+      ? settledOverrides(dueHabitCompletionOverridesRef.current, completingDueHabitIdsRef.current)
+      : undefined;
+    const holds = pull ? {
+      scheduled: new Map(dashboardHolds.current.scheduled),
+      due: new Map(dashboardHolds.current.due),
+    } : null;
+    if (holds) {
+      // A pending child also protects its routine or project row.
+      for (const id of pendingScheduledCompletionIdsRef.current) {
+        for (const key of getScheduledCompletionHoldIds(id)) holds.scheduled.delete(key);
+      }
+      for (const id of completingDueHabitIdsRef.current) {
+        for (const key of getDueCompletionHoldIds(id)) holds.due.delete(key);
+      }
+    }
     const loadRequestId = ++matrixLoadRequestIdRef.current;
 
     async function loadMatrix() {
       const loaderStartedAt = performance.now();
-      const measureRequest = <T,>(label: string, request: PromiseLike<T>) => {
+      const measureRequest = <T extends PromiseLike<unknown>,>(label: string, request: T) => {
+        if (process.env.NODE_ENV !== "development") return Promise.resolve(request);
         const startedAt = performance.now();
         return Promise.resolve(request).finally(() => {
           console.info(`[Matrix perf] request ${label}: ${(performance.now() - startedAt).toFixed(1)}ms`);
         });
       };
       const logCpuDuration = (label: string, startedAt: number) => {
+        if (process.env.NODE_ENV !== "development") return;
         console.info(`[Matrix perf] CPU ${label}: ${(performance.now() - startedAt).toFixed(1)}ms`);
       };
       const measureCpu = <T,>(label: string, operation: () => T): T => {
+        if (process.env.NODE_ENV !== "development") return operation();
         const startedAt = performance.now();
         try {
           return operation();
@@ -9132,11 +8933,11 @@ export function MatrixContent({
       };
       const supabase = getSupabaseBrowser();
       if (!supabase) {
-        setState({
-          ...initialState,
+        setState((current) => ({
+          ...current,
           loading: false,
           error: "Supabase client is not available.",
-        });
+        }));
         return;
       }
 
@@ -9147,7 +8948,9 @@ export function MatrixContent({
       const dayKey = creatorDay.creatorDayDate;
 
       try {
-        setState((current) => ({ ...current, loading: true, error: null }));
+        if (variant !== "dashboard") {
+          setState((current) => ({ ...current, loading: true, error: null }));
+        }
 
         const { data: instanceData, error: instanceError } = await measureRequest("schedule_instances", supabase
           .from("schedule_instances")
@@ -9186,6 +8989,7 @@ export function MatrixContent({
               .eq("user_id", userId)
               .in("id", taskIds)
           : Promise.resolve({ data: [], error: null }));
+        const preserveDashboard = pull || (variant === "dashboard" && !!matrixStateRef.current.dayLabel);
         const windowsForDatePromise = (async () => {
           const params = new URLSearchParams();
           params.set("dayKey", dayKey);
@@ -9197,11 +9001,12 @@ export function MatrixContent({
           if (!response.ok) {
             throw new Error(`Failed to fetch Matrix Time Blocks (${response.status})`);
           }
-          const payload = (await response.json().catch(() => null)) as {
+          const payload = (await response.json()) as {
             windows?: MatrixMealTimeBlockWindow[];
           } | null;
           return payload?.windows ?? [];
         })().catch((error) => {
+          if (preserveDashboard) throw error;
           console.error("Failed to load Matrix Time Blocks", error);
           return [] as MatrixMealTimeBlockWindow[];
         });
@@ -9217,17 +9022,19 @@ export function MatrixContent({
           if (!response.ok) {
             throw new Error(`Failed to fetch Matrix Nutrition meals (${response.status})`);
           }
-          const payload = (await response.json().catch(() => null)) as {
+          const payload = (await response.json()) as {
             meals?: MatrixNutritionMealCompletionRow[];
           } | null;
           return payload?.meals ?? [];
         })().catch((error) => {
+          if (preserveDashboard) throw error;
           console.error("Failed to load Matrix Nutrition meals", error);
           return [] as MatrixNutritionMealCompletionRow[];
         });
         const measuredNutritionMealsPromise = measureRequest("nutrition API", nutritionMealsPromise);
 
         const monumentsPromise = getMonumentsForUser(userId).catch((error) => {
+          if (preserveDashboard) throw error;
           console.error("Failed to load Matrix monuments", error);
           return [] as Monument[];
         });
@@ -9238,6 +9045,7 @@ export function MatrixContent({
           allHabitsResult,
           goalResult,
           skillResult,
+          areaSkillResult,
           timeBlockResult,
           dayTypeTimeBlockByIdResult,
           dayTypeTimeBlockByBlockResult,
@@ -9246,7 +9054,7 @@ export function MatrixContent({
           matrixWindowsForDate,
           nutritionMeals,
         ] =
-          await Promise.all([
+          await waitForAll([
             taskResultPromise,
             measureRequest("habits", supabase
               .from("habits")
@@ -9257,11 +9065,15 @@ export function MatrixContent({
               .is("circle_id", null)),
             measureRequest("goals", supabase
               .from("goals")
-              .select("id, name, monument_id")
+              .select("id, name, monument_id, area_id")
               .eq("user_id", userId)),
             measureRequest("skills", supabase
               .from("skills")
               .select("id, name, monument_id, icon")
+              .eq("user_id", userId)),
+            measureRequest("area skills", supabase
+              .from("area_skills")
+              .select("area_id, skill_id")
               .eq("user_id", userId)),
             measureRequest("time blocks", timeBlockIds.length
               ? supabase
@@ -9307,6 +9119,7 @@ export function MatrixContent({
         if (allHabitsResult.error) throw allHabitsResult.error;
         if (goalResult.error) throw goalResult.error;
         if (skillResult.error) throw skillResult.error;
+        if (areaSkillResult.error) throw areaSkillResult.error;
         if (timeBlockResult.error) throw timeBlockResult.error;
         if (dayTypeTimeBlockByIdResult.error)
           throw dayTypeTimeBlockByIdResult.error;
@@ -9332,7 +9145,7 @@ export function MatrixContent({
           )
         );
         const [routineResult, projectResult, habitCompletionResult] =
-          await Promise.all([
+          await waitForAll([
             measureRequest("routines", routineIds.length
               ? supabase
                   .from("habit_routines")
@@ -9378,10 +9191,12 @@ export function MatrixContent({
             .map((row) => row.habit_id)
             .filter((id): id is string => Boolean(id))
         );
+        const dueOverrides = withoutSnapshot(dueHabitCompletionOverridesRef.current, dueSnapshot);
+        const scheduledOverrides = withoutSnapshot(scheduledCompletionOverridesRef.current, scheduledSnapshot);
         const completedHabitIdsForCreatorDay =
           applyMatrixDueHabitCompletionOverridesToCompletedIds(
             loadedCompletedHabitIdsForCreatorDay,
-            dueHabitCompletionOverridesRef.current
+            dueOverrides
           );
 
         const mapConstructionStartedAt = performance.now();
@@ -9517,10 +9332,12 @@ export function MatrixContent({
           }),
           userId,
         });
+        const heldScheduled = new Set(dashboardHolds.current.scheduled.keys());
+        const heldDue = new Set(dashboardHolds.current.due.keys());
         const scheduledEvents = sortSharedMatrixScheduledItems([
           ...events,
           ...inferredMealEvents,
-        ]);
+        ], heldScheduled);
         const scheduledTodayHabitIds = new Set(scheduledHabitIds);
         for (const event of scheduledEvents) {
           const habitId = normalizeMatrixSourceId(event.habit?.id ?? event.instance.source_id);
@@ -9533,6 +9350,7 @@ export function MatrixContent({
         const dueHabitStartedAt = performance.now();
         const dueHabitRows = allHabitRows.filter(
           (habit) =>
+            dueOverrides.get(habit.id)?.pendingUndo ||
             isHabitDueToday(habit, today, timeZone) ||
             completedHabitIdsForCreatorDay.has(habit.id)
         );
@@ -9597,31 +9415,31 @@ export function MatrixContent({
         });
         logCpuDuration("buildMatrixDueItems", buildDueItemsStartedAt);
 
-        if (!cancelled && loadRequestId === matrixLoadRequestIdRef.current) {
+        if (loadRequestId === matrixLoadRequestIdRef.current) {
           const effectiveScheduledEvents =
             applyMatrixScheduledCompletionOverridesToEvents(
               scheduledEvents,
-              scheduledCompletionOverridesRef.current
+              scheduledOverrides
             );
           const effectiveUnscheduledDueItems =
             applyMatrixDueHabitCompletionOverridesToItems(
               unscheduledDueItems,
-              dueHabitCompletionOverridesRef.current,
+              dueOverrides,
               today,
               timeZone
             );
-          setState({
+          const groupByOwner = createAreaMonumentGrouper({
+            monuments,
+            goals: goalMap,
+            skillIdToMonumentId,
+            areaSkills: areaSkillResult.data ?? [],
+          });
+          const nextState: MatrixState = {
             loading: false,
             error: null,
             matrixTags,
-            eventGroups: measureCpu("scheduled monument grouping", () => groupByMonument({
-              items: effectiveScheduledEvents,
-              monuments,
-            })),
-            unscheduledDueHabitGroups: measureCpu("due-habit monument grouping", () => groupByMonument({
-              items: effectiveUnscheduledDueItems,
-              monuments,
-            })),
+            eventGroups: measureCpu("scheduled monument grouping", () => groupByOwner(effectiveScheduledEvents)),
+            unscheduledDueHabitGroups: measureCpu("due-habit monument grouping", () => groupByOwner(effectiveUnscheduledDueItems)),
             skillEventGroups: measureCpu("scheduled skill grouping", () => groupBySkill({
               items: effectiveScheduledEvents,
               skills: skillLookup,
@@ -9642,22 +9460,36 @@ export function MatrixContent({
               items: effectiveScheduledEvents,
               skills: skillLookup,
               getTypeGroupKey: getMatrixEventTypeGroupKey,
-              sortItems: sortMatrixScheduledItems,
+              sortItems: (items) => sortMatrixScheduledItems(items, heldScheduled),
             })),
             typeUnscheduledDueHabitGroups: measureCpu("due-habit type grouping", () => groupByType({
               items: effectiveUnscheduledDueItems,
               skills: skillLookup,
               getTypeGroupKey: getMatrixDueItemTypeGroupKey,
-              sortItems: sortMatrixDueItems,
+              sortItems: (items) => sortMatrixDueItems(items, heldDue),
             })),
             dayLabel: formatDayLabel(today, timeZone),
-          });
+          };
+          scheduledCompletionOverridesRef.current = scheduledOverrides;
+          dueHabitCompletionOverridesRef.current = dueOverrides;
+          setState(nextState);
+          if (holds) {
+            return () => {
+              for (const scope of ["scheduled", "due"] as const) {
+                const confirmed = [...holds[scope]]
+                  .filter(([id, token]) => dashboardHolds.current[scope].get(id) === token)
+                  .map(([id]) => id);
+                releaseMatrixReorderHold(scope, confirmed);
+              }
+              setExpandedGroups(new Set());
+            };
+          }
         }
       } catch (error) {
         console.error("Failed to load Matrix", error);
-        if (!cancelled && loadRequestId === matrixLoadRequestIdRef.current) {
-          setState({
-            ...initialState,
+        if (loadRequestId === matrixLoadRequestIdRef.current) {
+          setState((current) => ({
+            ...current,
             loading: false,
             error:
                 error instanceof Error
@@ -9665,19 +9497,51 @@ export function MatrixContent({
                   : typeof error === "object" && error !== null && "message" in error
                     ? String((error as { message?: unknown }).message)
                     : "Failed to load Matrix.",
-          });
+          }));
         }
       } finally {
         logCpuDuration("total loader", loaderStartedAt);
       }
     }
 
-    loadMatrix();
+    return loadMatrix();
+  }, [activeCreatorDay, getDueCompletionHoldIds, getScheduledCompletionHoldIds,
+    releaseMatrixReorderHold, timeZone, user?.id, variant]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [activeCreatorDay, refreshVersion, timeZone, user?.id]);
+  const pullInFlight = useRef<ReturnType<typeof requestMatrix> | null>(null);
+  useImperativeHandle(refreshRef, () => ({
+    async refresh() {
+      const request = requestMatrix(true);
+      pullInFlight.current = request;
+      try {
+        return await request;
+      } finally {
+        if (pullInFlight.current === request) pullInFlight.current = null;
+      }
+    },
+  }), [requestMatrix]);
+
+  const handlePullRefresh = useCallback(async () => {
+    await requestMatrix();
+  }, [requestMatrix]);
+
+  useEffect(() => {
+    // An entity save during a pull should revalidate afterwards, never cancel the pull.
+    let cancelled = false;
+    const pending = pullInFlight.current;
+    if (pending) {
+      void pending.then(() => {
+        if (!cancelled) void requestMatrix();
+      });
+    } else {
+      void requestMatrix();
+    }
+    return () => { cancelled = true; };
+  }, [requestMatrix, refreshVersion]);
+
+  useLayoutEffect(() => () => {
+    matrixLoadRequestIdRef.current++;
+  }, [requestMatrix]);
 
   const matrixMonumentGroups = useMemo(
     () =>
@@ -9765,8 +9629,11 @@ export function MatrixContent({
       variant !== "dashboard" ||
       !dashboardPreferenceReady ||
       !dashboardAutoGroupKey ||
-      dashboardAutoGroupIndex < 0
+      dashboardAutoGroupIndex < 0 ||
+      positionedCarousel.current === dashboardCarouselRef.current
     ) return;
+    // Only auto-position a newly mounted category. Data changes must respect swipes.
+    positionedCarousel.current = dashboardCarouselRef.current;
     setDashboardGroupIndexes((current) => ({
       ...current,
       [dashboardCategory]: dashboardAutoGroupIndex,
@@ -10024,6 +9891,7 @@ export function MatrixContent({
 
                       return {
                         key: event.instance.id,
+                        retained: heldMatrixReorderItemIds.scheduled.has(event.instance.id),
                         title: event.title,
                         glyph: event.glyph || group.emoji || "•",
                         completed,
@@ -10062,6 +9930,7 @@ export function MatrixContent({
 
                       return {
                         key: `${item.kind}:${item.id}`,
+                        retained: heldMatrixReorderItemIds.due.has(item.id),
                         title: item.name,
                         glyph: item.kind === "habit" ? item.habit.glyph : item.routine.glyph,
                         completed,
@@ -10078,7 +9947,24 @@ export function MatrixContent({
                       };
                     }),
                   ];
-                  const totalItemCount = group.scheduledItems.length + group.unscheduledDueItems.length;
+                  const groupKey = `${slide.title}:${group.key}`;
+                  const expanded = expandedGroups.has(groupKey);
+                  const visibleItems = dashboardItems.filter((item) => !item.completed || item.retained);
+                  const completedItems = dashboardItems.filter((item) => item.completed && !item.retained);
+                  const renderItem = (item: (typeof dashboardItems)[number]) => (
+                    <MatrixTodoRow
+                      key={item.key}
+                      dashboardCheckbox
+                      title={item.title}
+                      glyph={item.glyph}
+                      completed={item.completed}
+                      disabled={item.disabled}
+                      density="default"
+                      meta={item.time}
+                      onToggle={item.onToggle}
+                    />
+                  );
+                  const totalItemCount = dashboardItems.length;
                   return <div id={`matrix-dashboard-${slide.title}-${index}`} key={group.key} className="w-full shrink-0 snap-start px-0.5">
                     <div className="mb-2 flex items-center gap-2 border-b border-white/[0.08] pb-2">
                       {group.emoji ? <span className="text-sm" aria-hidden="true">{group.emoji}</span> : null}
@@ -10086,23 +9972,29 @@ export function MatrixContent({
                       <span className="text-[11px] tabular-nums text-white/35">{totalItemCount}</span>
                     </div>
                     <div className="max-h-48 space-y-0.5 overflow-y-auto pr-1">
-                      {dashboardItems.map((item) => <MatrixTodoRow
-                        key={item.key}
-                        dashboardCheckbox
-                        title={item.title}
-                        glyph={item.glyph}
-                        completed={item.completed}
-                        disabled={item.disabled}
-                        density="default"
-                        meta={item.time}
-                        onToggle={item.onToggle}
-                      />)}
+                      {visibleItems.map(renderItem)}
+                      {completedItems.length > 0 && (
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          className="mx-auto block px-3 py-1 text-center text-xs font-medium text-white/38 outline-none transition hover:text-white/58 focus-visible:ring-2 focus-visible:ring-white/30"
+                          onClick={() => setExpandedGroups((current) => {
+                            const next = new Set(current);
+                            if (next.has(groupKey)) next.delete(groupKey);
+                            else next.add(groupKey);
+                            return next;
+                          })}
+                        >
+                          {expanded ? "Hide completed" : "Show completed"}
+                        </button>
+                      )}
+                      {expanded && completedItems.map(renderItem)}
                     </div>
                   </div>;
                 })}
                 </div>
-                {slide.groups.length > 1 ? <div className="mt-1.5 flex justify-center gap-1.5" role="group" aria-label={`${slide.title} groups`}>
-                  {slide.groups.map((group, index) => <button key={group.key} type="button" aria-label={`${slide.title}: ${group.title}`} aria-current={activeIndex === index ? "true" : undefined} onClick={() => { setDashboardGroupIndexes((current) => ({ ...current, [slide.title]: index })); document.getElementById(`matrix-dashboard-${slide.title}-${index}`)?.scrollIntoView({ block: "nearest", inline: "start", behavior: "smooth" }); }} className={cn("h-1.5 rounded-full transition-all", activeIndex === index ? "w-4 bg-white/80 shadow-[0_0_8px_rgba(255,255,255,0.25)]" : "w-1.5 bg-white/25 hover:bg-white/45")} />)}
+                {slide.groups.length > 1 ? <div className="mt-1.5 flex justify-center gap-1.5" role="group" aria-label={`${matrixCategoryLabel(slide.title)} groups`}>
+                  {slide.groups.map((group, index) => <button key={group.key} type="button" aria-label={`${matrixCategoryLabel(slide.title)}: ${group.title}`} aria-current={activeIndex === index ? "true" : undefined} onClick={() => { setDashboardGroupIndexes((current) => ({ ...current, [slide.title]: index })); document.getElementById(`matrix-dashboard-${slide.title}-${index}`)?.scrollIntoView({ block: "nearest", inline: "start", behavior: "smooth" }); }} className={cn("h-1.5 rounded-full transition-all", activeIndex === index ? "w-4 bg-white/80 shadow-[0_0_8px_rgba(255,255,255,0.25)]" : "w-1.5 bg-white/25 hover:bg-white/45")} />)}
                 </div> : null}
               </> : <p className="py-2 text-xs text-white/40">Nothing scheduled yet</p>}
             </section>;

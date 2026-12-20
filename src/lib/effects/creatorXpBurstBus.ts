@@ -31,6 +31,7 @@ export type CreatorXpBurstSourceOrigin =
 export type CreatorXpBurstTargetOrigin = "surge hex" | "avatar" | "fallback";
 
 export type CreatorXpBurstDetail = {
+  matrixFast?: boolean;
   burstId?: string;
   sourceRect?: CreatorXpBurstRect | null;
   targetRect?: CreatorXpBurstRect | null;

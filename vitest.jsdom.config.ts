@@ -15,6 +15,7 @@ export default defineConfig({
       { find: "@/components/notes", replacement: path.resolve(__dirname, "src/components/notes") },
       { find: "@/components/nutrition", replacement: path.resolve(__dirname, "src/components/nutrition") },
       { find: "@/components/schedule", replacement: path.resolve(__dirname, "src/components/schedule") },
+      { find: "@/components/ui/PullRefreshShell", replacement: path.resolve(__dirname, "src/components/ui/PullRefreshShell.tsx") },
       { find: "@/components/ui/Progress", replacement: path.resolve(__dirname, "components/ui/Progress.tsx") },
       { find: "@/components/ui/toast", replacement: path.resolve(__dirname, "components/ui/toast.tsx") },
       { find: "@/components/xp", replacement: path.resolve(__dirname, "src/components/xp") },

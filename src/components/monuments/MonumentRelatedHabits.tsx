@@ -712,15 +712,9 @@ export function MonumentRelatedHabits({
       : RELATED_HABIT_PAGE_GRID_CLASS;
   const isSmallRelatedHabitDensity = relatedHabitCardDensity === "small";
   const relatedHabitPagerRef = useRef<HTMLDivElement | null>(null);
-  const relatedHabitPagePanelRefs = useRef<Record<string, HTMLDivElement | null>>(
-    {}
-  );
   const activeRelatedHabitPageIndexRef = useRef(0);
   const [activeRelatedHabitPageIndex, setActiveRelatedHabitPageIndex] =
     useState(0);
-  const [relatedHabitPageHeight, setRelatedHabitPageHeight] = useState<
-    number | null
-  >(null);
   const [relatedHabitPagerViewportWidth, setRelatedHabitPagerViewportWidth] =
     useState(0);
   const [relatedHabitPageDragOffset, setRelatedHabitPageDragOffset] =
@@ -1111,24 +1105,6 @@ export function MonumentRelatedHabits({
           )
         )
       : 0;
-  const getRelatedHabitPageHeight = useCallback(
-    (index: number) => {
-      if (relatedHabitPages.length === 0) return;
-
-      const bounded = Math.max(
-        0,
-        Math.min(index, relatedHabitPages.length - 1)
-      );
-      const page = relatedHabitPages[bounded];
-      const panelElement = page
-        ? relatedHabitPagePanelRefs.current[page.id]
-        : null;
-
-      return panelElement ? panelElement.offsetHeight : null;
-    },
-    [relatedHabitPages]
-  );
-
   const handleRelatedHabitPageChange = useCallback(
     (index: number) => {
       if (relatedHabitPages.length === 0) return;
@@ -1137,27 +1113,15 @@ export function MonumentRelatedHabits({
         0,
         Math.min(index, relatedHabitPages.length - 1)
       );
-      const nextHeight = getRelatedHabitPageHeight(bounded);
-      if (nextHeight) {
-        setRelatedHabitPageHeight(nextHeight);
-      }
       setRelatedHabitPageDragOffset(0);
       activeRelatedHabitPageIndexRef.current = bounded;
       setActiveRelatedHabitPageIndex((current) =>
         current === bounded ? current : bounded
       );
     },
-    [getRelatedHabitPageHeight, relatedHabitPages.length]
+    [relatedHabitPages.length]
   );
 
-  const measureActiveRelatedHabitPage = useCallback(() => {
-    const nextHeight = getRelatedHabitPageHeight(activeRelatedHabitPageIndex);
-    if (!nextHeight) return;
-
-    setRelatedHabitPageHeight((currentHeight) =>
-      currentHeight === nextHeight ? currentHeight : nextHeight
-    );
-  }, [activeRelatedHabitPageIndex, getRelatedHabitPageHeight]);
   const hasRelatedHabitPager =
     !habitsLoading && !habitsError && relatedHabits.length > 0;
 
@@ -1166,23 +1130,15 @@ export function MonumentRelatedHabits({
       if (relatedHabitPages.length === 0) {
         activeRelatedHabitPageIndexRef.current = 0;
         setActiveRelatedHabitPageIndex(0);
-        setRelatedHabitPageHeight(null);
         return;
       }
 
       if (activeRelatedHabitPageIndexRef.current >= relatedHabitPages.length) {
         handleRelatedHabitPageChange(relatedHabitPages.length - 1);
-        return;
       }
-
-      measureActiveRelatedHabitPage();
     });
     return () => cancelAnimationFrame(frame);
-  }, [
-    handleRelatedHabitPageChange,
-    measureActiveRelatedHabitPage,
-    relatedHabitPages.length,
-  ]);
+  }, [handleRelatedHabitPageChange, relatedHabitPages.length]);
 
   useLayoutEffect(() => {
     if (!hasRelatedHabitPager) return;
@@ -1214,59 +1170,6 @@ export function MonumentRelatedHabits({
       window.removeEventListener("resize", measureViewportWidth);
     };
   }, [hasRelatedHabitPager]);
-
-  useLayoutEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      measureActiveRelatedHabitPage();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [
-    activeRelatedHabitPageIndex,
-    collapsingCompletedRelatedHabitIds,
-    completedRelatedHabitIds,
-    isSmallRelatedHabitDensity,
-    measureActiveRelatedHabitPage,
-    pendingCompletedRelatedHabitIds,
-    pendingRelatedHabitIds,
-    relatedHabitPages,
-  ]);
-
-  useEffect(() => {
-    if (relatedHabitPages.length === 0) return;
-
-    const activePage = relatedHabitPages[activeRelatedHabitPageIndex];
-    const activePanel = activePage
-      ? relatedHabitPagePanelRefs.current[activePage.id]
-      : null;
-
-    if (!activePanel) return;
-
-    measureActiveRelatedHabitPage();
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            measureActiveRelatedHabitPage();
-          });
-    resizeObserver?.observe(activePanel);
-
-    if (typeof window === "undefined") {
-      return () => {
-        resizeObserver?.disconnect();
-      };
-    }
-
-    window.addEventListener("resize", measureActiveRelatedHabitPage);
-    return () => {
-      resizeObserver?.disconnect();
-      window.removeEventListener("resize", measureActiveRelatedHabitPage);
-    };
-  }, [
-    activeRelatedHabitPageIndex,
-    measureActiveRelatedHabitPage,
-    relatedHabitPages,
-  ]);
 
   const handleRelatedHabitPagerPointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -2351,10 +2254,7 @@ export function MonumentRelatedHabits({
             ) : null}
             <div
               ref={relatedHabitPagerRef}
-              className="relative w-full overflow-hidden touch-pan-y transition-[height] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-              style={
-                relatedHabitPageHeight ? { height: relatedHabitPageHeight } : undefined
-              }
+              className="relative w-full overflow-hidden touch-pan-y"
               onPointerDown={handleRelatedHabitPagerPointerDown}
               onPointerUp={handleRelatedHabitPagerPointerEnd}
               onTouchStart={handleRelatedHabitPagerTouchStart}
@@ -2366,9 +2266,10 @@ export function MonumentRelatedHabits({
                 relatedHabitPageDragStartRef.current = null;
               }}
             >
-              <div className="absolute inset-0">
+              {/* Only the active slide contributes height during inline reveals. */}
+              <div className="w-full">
                 <div
-                  className="flex h-full w-full transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  className="flex w-full items-start transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
                   style={{
                     transform:
                       relatedHabitPagerViewportWidth > 0
@@ -2381,17 +2282,15 @@ export function MonumentRelatedHabits({
                       : undefined,
                   }}
                 >
-                  {relatedHabitPages.map((page) => (
+                  {relatedHabitPages.map((page, index) => (
                     <div
                       key={page.id}
-                      className="h-full w-full min-w-full shrink-0 overflow-hidden"
+                      className={clsx(
+                        "w-full min-w-full shrink-0",
+                        index !== activeRelatedHabitPageIndex && "h-0"
+                      )}
                     >
-                      <div
-                        ref={(element) => {
-                          relatedHabitPagePanelRefs.current[page.id] = element;
-                        }}
-                        className={relatedHabitPageGridClass}
-                      >
+                      <div className={relatedHabitPageGridClass}>
                         {page.items.map((item) => {
                           if (item.kind === "routine") {
                             return (
