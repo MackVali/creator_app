@@ -28,6 +28,7 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { arrayMove, SortableContext, useSortable } from "@dnd-kit/sortable";
+import { GoalReveal } from "@/app/(app)/goals/components/GoalReveal";
 import FlameEmber from "@/components/FlameEmber";
 import { useFabCreation } from "@/components/ui/FabCreationContext";
 import { DETAIL_ROW_EMOJI_CLASS } from "@/components/ui/detail-row-styles";
@@ -1443,6 +1444,33 @@ export function RelatedRoutineCard({
     [toggleHabitCompletionFromRoutine]
   );
 
+  // GoalReveal retains this node through exit, including interrupted closes.
+  const handleInlinePanelRef = useCallback((node: HTMLDivElement | null) => {
+    if (!node) setShowCompletedHabits(false);
+  }, []);
+
+  const completedRows = (
+    <div className="flex flex-col gap-1 sm:gap-1.5">
+      {completedHabits.map((habit) => (
+        <StaticRoutineHabitRow
+          key={habit.id}
+          habit={habit}
+          fallbackIcon={fallbackIcon}
+          onToggleHabit={toggleHabitCompletionFromRoutine}
+          onHabitCompletionToggle={onHabitCompletionToggle}
+          onDoubleClick={handleRoutineHabitDoubleClick}
+          onClickCapture={handleRoutineHabitClickCapture}
+          onPointerDown={handleRoutineHabitPointerDown}
+          onPointerMove={handleRoutineHabitPointerMove}
+          onPointerUp={cancelRoutineHabitLongPress}
+          onPointerCancel={cancelRoutineHabitLongPress}
+          onPointerLeave={handleRoutineHabitPointerLeave}
+          onTouchEnd={handleRoutineHabitTouchEnd}
+        />
+      ))}
+    </div>
+  );
+
   const routinePanel = (
     <div
       className={clsx(
@@ -1596,6 +1624,7 @@ export function RelatedRoutineCard({
 
                   <div className="flex min-h-0 flex-1 flex-col px-3 pb-4 sm:px-5">
                     <div
+                      data-routine-scroll
                       className="min-h-0 flex-1 overflow-y-auto pb-1 sm:pb-1.5"
                       onScroll={() => cancelRoutineHabitLongPress()}
                     >
@@ -1731,7 +1760,8 @@ export function RelatedRoutineCard({
                           {hasCompletedHabits ? (
                             <div
                               className={clsx(
-                                "flex flex-col gap-1 sm:gap-1.5",
+                                "flex flex-col",
+                                !areaHubCompact && "gap-1 sm:gap-1.5",
                                 incompleteHabits.length > 0 ? "pt-1.5" : null
                               )}
                             >
@@ -1747,73 +1777,49 @@ export function RelatedRoutineCard({
                                 <span>{completedHabitsToggleLabel}</span>
                               </button>
 
-                              <AnimatePresence initial={false}>
-                                {showCompletedHabits ? (
-                                  <motion.div
-                                    id={completedHabitsRegionId}
-                                    className="flex flex-col gap-1 overflow-hidden sm:gap-1.5"
-                                    initial={
-                                      prefersReducedMotion
-                                        ? { opacity: 0 }
-                                        : "hidden"
-                                    }
-                                    animate={
-                                      prefersReducedMotion
-                                        ? { opacity: 1 }
-                                        : "visible"
-                                    }
-                                    exit={
-                                      prefersReducedMotion
-                                        ? { opacity: 0 }
-                                        : "exit"
-                                    }
-                                    variants={
-                                      prefersReducedMotion
-                                        ? undefined
-                                        : routineDrawerCompletedHabitMotion
-                                    }
-                                    transition={
-                                      prefersReducedMotion
-                                        ? { duration: 0.12 }
-                                        : undefined
-                                    }
-                                  >
-                                    {completedHabits.map((habit) => (
-                                      <StaticRoutineHabitRow
-                                        key={habit.id}
-                                        habit={habit}
-                                        fallbackIcon={fallbackIcon}
-                                        onToggleHabit={toggleHabitCompletionFromRoutine}
-                                        onHabitCompletionToggle={
-                                          onHabitCompletionToggle
-                                        }
-                                        onDoubleClick={
-                                          handleRoutineHabitDoubleClick
-                                        }
-                                        onClickCapture={
-                                          handleRoutineHabitClickCapture
-                                        }
-                                        onPointerDown={
-                                          handleRoutineHabitPointerDown
-                                        }
-                                        onPointerMove={
-                                          handleRoutineHabitPointerMove
-                                        }
-                                        onPointerUp={
-                                          cancelRoutineHabitLongPress
-                                        }
-                                        onPointerCancel={
-                                          cancelRoutineHabitLongPress
-                                        }
-                                        onPointerLeave={
-                                          handleRoutineHabitPointerLeave
-                                        }
-                                        onTouchEnd={handleRoutineHabitTouchEnd}
-                                      />
-                                    ))}
-                                  </motion.div>
-                                ) : null}
-                              </AnimatePresence>
+                              {areaHubCompact ? (
+                                <GoalReveal open={showCompletedHabits}>
+                                  <div id={completedHabitsRegionId} className="pt-1 sm:pt-1.5">
+                                    {completedRows}
+                                  </div>
+                                </GoalReveal>
+                              ) : (
+                                <AnimatePresence initial={false}>
+                                  {showCompletedHabits ? (
+                                    <motion.div
+                                      id={completedHabitsRegionId}
+                                      className="overflow-hidden"
+                                      initial={
+                                        prefersReducedMotion
+                                          ? { opacity: 0 }
+                                          : "hidden"
+                                      }
+                                      animate={
+                                        prefersReducedMotion
+                                          ? { opacity: 1 }
+                                          : "visible"
+                                      }
+                                      exit={
+                                        prefersReducedMotion
+                                          ? { opacity: 0 }
+                                          : "exit"
+                                      }
+                                      variants={
+                                        prefersReducedMotion
+                                          ? undefined
+                                          : routineDrawerCompletedHabitMotion
+                                      }
+                                      transition={
+                                        prefersReducedMotion
+                                          ? { duration: 0.12 }
+                                          : undefined
+                                      }
+                                    >
+                                      {completedRows}
+                                    </motion.div>
+                                  ) : null}
+                                </AnimatePresence>
+                              )}
                             </div>
                           ) : null}
                         </div>
@@ -1836,21 +1842,16 @@ export function RelatedRoutineCard({
   );
 
   const popup = areaHubCompact ? (
-    <AnimatePresence initial={false}>
-      {open ? (
-        <motion.div
-          key="routine-inline-dropdown"
-          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0, y: -4 }}
-          animate={{ opacity: 1, height: "auto", y: 0 }}
-          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, height: 0, y: -4 }}
-          transition={prefersReducedMotion ? { duration: 0.12 } : routineDrawerRowTransition}
+    <GoalReveal open={open} empty={localHabits.length === 0}>
+      <div ref={handleInlinePanelRef} className="pt-0.5">
+        <div
           className="overflow-hidden rounded-xl border border-white/8 bg-[#090A0C] shadow-[0_12px_30px_rgba(0,0,0,0.3)]"
           aria-labelledby={headingId}
         >
           <div className="border-t border-white/8">{routinePanel}</div>
-        </motion.div>
-      ) : null}
-    </AnimatePresence>
+        </div>
+      </div>
+    </GoalReveal>
   ) : mounted && open
         ? createPortal(
           <>
@@ -1887,8 +1888,7 @@ export function RelatedRoutineCard({
         )
       : null;
 
-  return (
-    <>
+  const header = (
       <div
         className={clsx(
           areaHubCompact
@@ -1947,7 +1947,7 @@ export function RelatedRoutineCard({
               return;
             }
             setIsActionsMenuOpen(false);
-            setShowCompletedHabits(false);
+            if (!areaHubCompact) setShowCompletedHabits(false);
             setOpen((current) => !current);
           }}
         >
@@ -2041,6 +2041,16 @@ export function RelatedRoutineCard({
           ) : null}
         </button>
       </div>
+  );
+
+  return areaHubCompact ? (
+    <div className="w-full min-w-0">
+      {header}
+      {popup}
+    </div>
+  ) : (
+    <>
+      {header}
       {popup}
     </>
   );

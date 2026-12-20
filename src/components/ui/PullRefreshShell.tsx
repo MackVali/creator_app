@@ -77,10 +77,8 @@ function isAtScrollTop(
     document.body.scrollTop,
     window.scrollY,
   ];
-  let checkedShellScroll = false;
 
   if (scrollContainer && isScrollableElement(scrollContainer)) {
-    checkedShellScroll = true;
     if (!isScrollPositionAtTop(scrollContainer.scrollTop)) {
       return false;
     }
@@ -91,7 +89,6 @@ function isAtScrollTop(
 
     while (node && node !== root) {
       if (node instanceof HTMLElement && isScrollableElement(node)) {
-        checkedShellScroll = true;
         if (!isScrollPositionAtTop(node.scrollTop)) {
           return false;
         }
@@ -101,9 +98,7 @@ function isAtScrollTop(
     }
   }
 
-  return checkedShellScroll
-    ? true
-    : documentScrollTops.every(isScrollPositionAtTop);
+  return documentScrollTops.every(isScrollPositionAtTop);
 }
 
 export function PullRefreshShell({

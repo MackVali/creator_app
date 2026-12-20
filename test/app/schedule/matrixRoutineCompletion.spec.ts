@@ -96,13 +96,14 @@ describe("Matrix Routine completion progress", () => {
     expect(scheduledCard).toContain(
       "return onComplete(instanceId, completed ? \"scheduled\" : \"completed\""
     );
-    expect(scheduledCompletion).toContain(
-      "if (habit.sourceInstance?.id !== instanceId) return habit;"
-    );
-    expect(scheduledCompletion).toContain(
+    expect(scheduledCompletion).toContain("applyScheduledCompletionOverride(instanceId, nextCompletionOverride)");
+    const update = functionBlock(matrixContent, "applyMatrixScheduledCompletionOverridesToEvents");
+    expect(update).toContain("overrides.get(sourceInstance.id)");
+    expect(update).toContain("if (!habitOverride) return habit;");
+    expect(update).toContain(
       "completed: isMatrixScheduledRoutineHabitCompleted({"
     );
-    expect(scheduledCompletion).toContain(
+    expect(update).toContain(
       "completed: isMatrixScheduledRoutineCompleted(nextHabits)"
     );
   });
@@ -112,11 +113,11 @@ describe("Matrix Routine completion progress", () => {
 
     expect(dueCompletion).toContain("body: JSON.stringify({");
     expect(dueCompletion).toContain("habitId,");
-    expect(dueCompletion).toContain("if (habit.id !== habitId) return habit;");
-    expect(dueCompletion).toContain("completed:");
-    expect(dueCompletion).toContain(
-      "getMatrixRoutineProgress(updatedRoutineHabits)"
-    );
+    expect(dueCompletion).toContain("new Map([[habitId, override]])");
+    expect(dueCompletion).toContain("applyMatrixDueHabitCompletionOverridesToItems(");
+    const update = functionBlock(matrixContent, "applyMatrixDueHabitCompletionOverridesToItems");
+    expect(update).toContain("if (!override) return habit;");
+    expect(update).toContain("getMatrixRoutineProgress(habits)");
   });
 
   it("renders incomplete Routine progress and rolls back failed child persistence", () => {

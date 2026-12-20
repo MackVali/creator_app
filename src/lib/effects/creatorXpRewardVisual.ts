@@ -14,14 +14,17 @@ import {
   type CreatorXpBurstSourceOrigin,
 } from "@/lib/effects/creatorXpBurstBus";
 
-const CREATOR_XP_REWARD_VISUAL_TARGET_DELAY_MS = 90;
-
 export type CreatorXpRewardVisualSourcePoint = {
   clientX: number;
   clientY: number;
 };
 
 export type CreatorXpRewardVisualInput = {
+  matrix?: {
+    skillId?: string;
+    source: () => CreatorXpBurstRect | null;
+    mark?: (phase: string, operation?: boolean) => void;
+  };
   surge?: CreatorXpSurgePayload | null;
   scheduleInstanceId?: string | null;
   completedAt?: string | null;
@@ -52,6 +55,7 @@ function normalizeSourceRect(
 
 export function dispatchCreatorXpRewardVisual({
   surge,
+  matrix,
   scheduleInstanceId,
   completedAt,
   topOffsetPx,
@@ -72,32 +76,35 @@ export function dispatchCreatorXpRewardVisual({
 
   dispatchCreatorXpBurstStatus("XP: visual helper");
 
-  if (scheduleInstanceId?.trim()) {
-    showScheduledEventCreatorXpSurge({
-      ...surge,
-      scheduleInstanceId,
-      completedAt,
-      topOffsetPx: topOffsetPx ?? surge.topOffsetPx,
-    });
-  } else {
-    showCreatorXpSurge({
-      ...surge,
-      topOffsetPx: topOffsetPx ?? surge.topOffsetPx,
-    });
-  }
-
-  const resolvedSourceRect = normalizeSourceRect(sourceRect, sourcePoint);
-  const resolvedSourceOrigin =
-    sourceOrigin ?? (sourcePoint ? "pointer" : undefined);
-
-  window.setTimeout(() => {
+  let dispatched = false;
+  const launch = (target?: HTMLElement) => {
+    if (dispatched) return;
+    dispatched = true;
+    matrix?.mark?.("XP animation");
+    matrix?.mark?.("start");
     dispatchCreatorXpBurst({
       burstId,
-      sourceRect: resolvedSourceRect,
+      matrixFast: Boolean(matrix && !surge.levelBreak),
+      sourceRect: matrix ? matrix.source() : normalizeSourceRect(sourceRect, sourcePoint),
+      targetRect: target?.getBoundingClientRect(),
+      targetOrigin: target ? "surge hex" : undefined,
       amount: amount ?? surge.displayXp ?? undefined,
       kind,
-      sourceOrigin: resolvedSourceOrigin,
+      sourceOrigin: sourceOrigin ?? (sourcePoint ? "pointer" : undefined),
       debugLabel: debugLabel ?? "XP: visual helper",
     });
-  }, CREATOR_XP_REWARD_VISUAL_TARGET_DELAY_MS);
+  };
+  const payload = {
+    ...surge,
+    topOffsetPx: topOffsetPx ?? surge.topOffsetPx,
+    matrixReward: matrix && burstId
+      ? { burstId, skillId: matrix.skillId, onReady: launch, mark: matrix.mark }
+      : undefined,
+  };
+  if (scheduleInstanceId?.trim()) {
+    showScheduledEventCreatorXpSurge({ ...payload, scheduleInstanceId, completedAt });
+  } else {
+    showCreatorXpSurge(payload);
+  }
+  if (!payload.matrixReward) window.requestAnimationFrame(() => launch());
 }

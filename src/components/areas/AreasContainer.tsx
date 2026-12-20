@@ -2,6 +2,8 @@
 
 import {
   useCallback,
+  useImperativeHandle,
+  type Ref,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -15,7 +17,8 @@ import { motion } from "framer-motion";
 
 import { AREAS, isAreaId, type AreaConfig } from "@/config/areas";
 import { AreaDetail } from "@/components/areas/AreaDetail";
-import { MonumentContainer } from "@/components/ui/MonumentContainer";
+import { waitForAll } from "@/lib/waitForAll";
+import { MonumentContainer, type MonumentContainerHandle } from "@/components/ui/MonumentContainer";
 import { CLOSE_ACTIVE_AREA_DETAIL_EVENT } from "@/components/areas/events";
 import { hapticPress } from "@/lib/haptics/creatorHaptics";
 import { normalizeGoalStatus } from "@/lib/goals/status";
@@ -301,7 +304,9 @@ function AreaCard({
   );
 }
 
-function AreasGrid() {
+export type AreasHandle = { refresh: () => Promise<void> };
+
+function AreasGrid({ refreshRef }: { refreshRef: Ref<AreasHandle> }) {
   const sortedAreas = useMemo(
     () => [...AREAS].sort((a, b) => a.sortOrder - b.sortOrder),
     []
@@ -309,7 +314,7 @@ function AreasGrid() {
   const areaIds = useMemo(() => sortedAreas.map((area) => area.id), [sortedAreas]);
   const supabase = useMemo(() => getSupabaseBrowser(), []);
   const { userId, localTimeZone } = useProfileContext();
-  const areaStatuses = useAreaCardStatuses({
+  const { statuses: areaStatuses, refresh: refreshStatuses } = useAreaCardStatuses({
     areaIds,
     userId,
     profileTimezone: localTimeZone,
@@ -357,8 +362,7 @@ function AreasGrid() {
       .eq("user_id", userId);
 
     if (error) {
-      console.error("Failed to load Area goal counts", error);
-      return;
+      throw error;
     }
 
     const nextCounts = ((data ?? []) as AreaGoalCountRow[]).reduce<
@@ -385,8 +389,14 @@ function AreasGrid() {
     setGoalCounts(nextCounts);
   }, [sortedAreas, supabase, userId]);
 
+  useImperativeHandle(refreshRef, () => ({
+    async refresh() {
+      await waitForAll([loadAreaGoalCounts(), refreshStatuses()]);
+    },
+  }), [loadAreaGoalCounts, refreshStatuses]);
+
   useEffect(() => {
-    void loadAreaGoalCounts();
+    void loadAreaGoalCounts().catch(console.error);
   }, [loadAreaGoalCounts]);
 
   useEffect(() => {
@@ -394,7 +404,7 @@ function AreasGrid() {
       const detail = (event as CustomEvent<{ entityType?: string }>).detail;
 
       if (detail?.entityType === "GOAL") {
-        void loadAreaGoalCounts();
+        void loadAreaGoalCounts().catch(console.error);
       }
     };
 
@@ -838,7 +848,15 @@ function AreasGrid() {
   );
 }
 
-export function AreasContainer() {
+export function AreasContainer({ refreshRef }: { refreshRef?: Ref<AreasHandle> } = {}) {
+  const gridRef = useRef<AreasHandle>(null);
+  const monumentsRef = useRef<MonumentContainerHandle>(null);
+  useImperativeHandle(refreshRef, () => ({
+    async refresh() {
+      await waitForAll([gridRef.current?.refresh(), monumentsRef.current?.refresh()]);
+    },
+  }), []);
+
   const pagerViewportRef = useRef<HTMLDivElement | null>(null);
   const areasSlideRef = useRef<HTMLDivElement | null>(null);
   const pagerSlideRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -983,10 +1001,11 @@ export function AreasContainer() {
       >
         <div className="flex w-full items-start">
           <div ref={areasSlideRef} className="w-full shrink-0 snap-start">
-            <AreasGrid />
+            <AreasGrid refreshRef={gridRef} />
           </div>
 
           <MonumentContainer
+            ref={monumentsRef}
             embedded
             paginated
             pageSize={8}

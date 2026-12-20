@@ -31,7 +31,7 @@ export type CompletionEventInput = {
 
 type Client = SupabaseClient<Database>;
 
-type ScheduleCompletionRow = {
+export type ScheduleCompletionRow = {
   id: string;
   source_type: string | null;
   source_id: string | null;
@@ -191,17 +191,17 @@ export async function ensureCompletionEvent({
   client,
   userId,
   input,
+  ownedSchedule,
 }: {
+  ownedSchedule?: ScheduleCompletionRow | null;
   client: Client;
   userId: string;
   input: CompletionEventInput;
 }): Promise<{ id: string | null; completionKey: string | null }> {
   const action = input.action ?? "complete";
-  const schedule = await loadScheduleCompletion(
-    client,
-    userId,
-    input.scheduleInstanceId
-  );
+  const schedule = ownedSchedule && ownedSchedule.id === input.scheduleInstanceId
+    ? ownedSchedule
+    : await loadScheduleCompletion(client, userId, input.scheduleInstanceId);
   const sourceType = normalizeCompletionSourceType(
     input.sourceType ?? schedule?.source_type ?? null
   );

@@ -70,50 +70,27 @@ export async function findActivePositiveXpAwards({
   }
 
   const positiveRows: ActiveXpAward[] = [];
-  for (const stem of stems) {
-    const { data, error } = await client
-      .from("xp_events")
-      .select("*")
-      .eq("user_id", userId)
-      .gt("amount", 0)
-      .like("award_key", `${stem}%`);
-
-    if (error) throw error;
-
-    for (const row of (data ?? []) as XpEventRow[]) {
-      const awardKey = row.award_key;
-      if (
-        typeof awardKey !== "string" ||
-        !awardKey ||
-        isReversalKey(awardKey) ||
-        !isAwardForOccurrence(awardKey, stems)
-      ) {
-        continue;
-      }
-      positiveRows.push({ ...row, award_key: awardKey });
-    }
-  }
-  if (scheduleInstanceId) {
-    const { data, error } = await client
-      .from("xp_events")
-      .select("*")
-      .eq("user_id", userId)
-      .eq("schedule_instance_id", scheduleInstanceId)
-      .gt("amount", 0);
-
-    if (error) throw error;
-
-    for (const row of (data ?? []) as XpEventRow[]) {
-      const awardKey = row.award_key;
-      if (
-        typeof awardKey !== "string" ||
-        !awardKey ||
-        isReversalKey(awardKey)
-      ) {
-        continue;
-      }
-      positiveRows.push({ ...row, award_key: awardKey });
-    }
+  // Independent, user-scoped reads. Bound concurrency even for long legacy lists.
+  const lookups = [
+    ...stems.map((stem) => ({ stem })),
+    ...(scheduleInstanceId ? [{ instanceId: scheduleInstanceId }] : []),
+  ];
+  for (let i = 0; i < lookups.length; i += 4) {
+    const batches = await Promise.all(lookups.slice(i, i + 4).map(async (lookup) => {
+      const query = client.from("xp_events").select("*")
+        .eq("user_id", userId).gt("amount", 0);
+      const { data, error } = await ("stem" in lookup
+        ? query.like("award_key", `${lookup.stem}%`)
+        : query.eq("schedule_instance_id", lookup.instanceId));
+      if (error) throw error;
+      return (data ?? []).flatMap((row): ActiveXpAward[] => {
+        const key = row.award_key;
+        if (!key || isReversalKey(key)) return [];
+        if ("stem" in lookup && !isAwardForOccurrence(key, stems)) return [];
+        return [{ ...row, award_key: key }];
+      });
+    }));
+    for (const rows of batches) positiveRows.push(...rows);
   }
 
   const positiveByKey = new Map<string, ActiveXpAward>();

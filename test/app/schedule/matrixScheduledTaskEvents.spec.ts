@@ -1,3 +1,4 @@
+import { createAreaMonumentGrouper } from "@/lib/matrix/areaMonumentGroups";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -72,16 +73,17 @@ const build = ({
   projects,
   habits = new Map<string, HabitRow>(),
   routines = new Map<string, RoutineRow>(),
+  goals = new Map<string, GoalRow>([
+    ["goal-1", { id: "goal-1", name: "Goal", monument_id: "monument-1", area_id: null }],
+  ]),
 }: {
   instances: ScheduleInstance[];
   tasks: TaskRow[];
   projects: ProjectRow[];
   habits?: Map<string, HabitRow>;
   routines?: Map<string, RoutineRow>;
+  goals?: Map<string, GoalRow>;
 }) => {
-  const goals = new Map<string, GoalRow>([
-    ["goal-1", { id: "goal-1", name: "Goal", monument_id: "monument-1" }],
-  ]);
   const skillIdToIcon = new Map([["skill-1", "S"]]);
   const rawEvents = buildMatrixEvents({
     instances,
@@ -356,5 +358,87 @@ describe("Matrix scheduled TASK events", () => {
     expect(events.some((event) => event.instance.id === "event-instance")).toBe(true);
     const routineEvent = events.find((event) => event.routine);
     expect(routineEvent?.routine?.habits[0].sourceInstance?.id).toBe("habit-instance");
+  });
+});
+
+describe("Matrix Areas & Monuments", () => {
+  const goals = new Map<string, GoalRow>([
+    ["goal-1", { id: "goal-1", name: "Goal", monument_id: "stale", area_id: "work" }],
+    ["goal-2", { id: "goal-2", name: "Goal", monument_id: "m", area_id: "body" }],
+  ]);
+  const group = createAreaMonumentGrouper({
+    goals,
+    monuments: [{ id: "m", title: "Studio", emoji: "🎹", areaId: "creation" }],
+    skillIdToMonumentId: new Map([["music", "m"]]),
+    areaSkills: [
+      { skill_id: "skill-1", area_id: "creation" },
+      { skill_id: "skill-1", area_id: "body" },
+    ],
+  });
+
+  it.each([true, false])("inherits the parent goal once with a scheduled project = %s", scheduled => {
+    const child = task({});
+    const events = build({
+      goals,
+      tasks: [child],
+      projects: [project([child])],
+      instances: [
+        ...(scheduled ? [baseInstance({ id: "p", source_type: "PROJECT", source_id: "project-1" })] : []),
+        baseInstance({ source_id: child.id }),
+      ],
+    });
+    expect(group(events)).toEqual([
+      { key: "area:work", title: "Work", emoji: "🧱", items: [events[0]] },
+    ]);
+    expect(events[0].projectTasks.map(t => t.id)).toEqual([child.id]);
+  });
+
+  it("uses a later task's skill when the project has no linked Area or skills", () => {
+    const first = task({ skill_id: null });
+    const second = task({ id: "task-2" });
+    const events = build({
+      goals,
+      tasks: [first, second],
+      projects: [{ ...project([first, second]), goal_id: "missing", project_skills: [] }],
+      instances: [first, second].map(child =>
+        baseInstance({ id: child.id, source_id: child.id }),
+      ),
+    });
+    expect(group(events)).toMatchObject([{ key: "area:body", items: [events[0]] }]);
+    expect(events[0].projectTasks).toHaveLength(2);
+  });
+
+  it("uses metadata and secondary skills, keeps valid Monuments and sorts Unlinked last", () => {
+    const events = build({
+      goals, tasks: [], projects: [],
+      instances: [null, { area_id: "creation" }, { context: { skillIds: ["other", "skill-1"] } },
+        { goalId: "goal-2" }, { areaId: "mind", skill_ids: ["other", "music"] },
+      ].map((metadata, i) => baseInstance({
+        id: String(i), source_type: "EVENT", event_name: "Event", metadata,
+      })),
+    });
+    expect(group(events).map(g => [g.title, g.items.map(e => e.instance.id)])).toEqual([
+      ["Body", ["2"]], ["Creation", ["1"]], ["Studio", ["3", "4"]], ["Unlinked", ["0"]],
+    ]);
+  });
+
+  it.each(["goal-1", "goal-2"])("keeps scheduled and due routines intact using the second habit's %s", goalId => {
+    const habits = ["first", "second"].map((id, i) => ({
+      id, name: id, routine_id: "routine", routine_position: i,
+      habit_type: "HABIT", goal_id: i ? goalId : null, skill_id: null,
+    } as HabitRow));
+    const events = build({
+      goals, tasks: [], projects: [],
+      habits: new Map(habits.map(h => [h.id, h])),
+      instances: habits.map(h => baseInstance({ id: h.id, source_id: h.id, source_type: "HABIT" })),
+    });
+    const routine = events[0].routine!;
+    expect(routine.habits).toHaveLength(2);
+    const due = { routine, skillIds: routine.skillIds, monumentId: routine.monumentId };
+    const key = goalId === "goal-1" ? "area:work" : "m";
+    expect(group(events)).toMatchObject([{ key, items: [events[0]] }]);
+    expect(group([due])).toMatchObject([{ key, items: [due] }]);
+    const habit = routine.habits[1].sourceHabit;
+    expect(group([{ habit, skillIds: [], monumentId: habit.monumentId }])[0].key).toBe(key);
   });
 });

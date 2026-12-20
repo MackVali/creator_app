@@ -15,6 +15,12 @@ import {
 type ParticleMode = "drop" | "magnet";
 
 type Particle = {
+  burst: {
+    id?: string;
+    target: { x: number; y: number };
+    arrived: boolean;
+    fast: boolean;
+  };
   x: number;
   y: number;
   vx: number;
@@ -50,6 +56,7 @@ type ResolvedCreatorXpBurstDetail = Omit<
 const PARTICLE_COLORS = ["#22c55e", "#86efac", "#4ade80", "#052e16", "#dcfce7"];
 const DPR_CAP = 2;
 const MAGNET_DURATION_MS = 820;
+const MATRIX_MAGNET_DURATION_MS = 450;
 const ARRIVAL_DISTANCE_PX = 16;
 const TARGET_SELECTOR_BY_ORIGIN = {
   "surge hex": '[data-creator-xp-target="surge-hex"]',
@@ -76,9 +83,10 @@ function pulseTarget(detail: ResolvedCreatorXpBurstDetail) {
   const selector = detail.targetOrigin
     ? TARGET_SELECTOR_BY_ORIGIN[detail.targetOrigin]
     : '[data-creator-xp-target="profile-avatar"]';
-  const target = document.querySelector<HTMLElement>(
-    selector
-  );
+  const target = detail.targetOrigin === "surge hex" && detail.burstId?.startsWith("matrix:")
+    ? Array.from(document.querySelectorAll<HTMLElement>(selector))
+        .find((element) => element.dataset.creatorXpBurst === detail.burstId)
+    : document.querySelector<HTMLElement>(selector);
   if (!target) return;
   if (detail.targetOrigin !== "surge hex") {
     target.animate(
@@ -116,6 +124,12 @@ function spawnParticles(
   options?: { exaggerated?: boolean }
 ) {
   const source = rectCenter(detail.sourceRect);
+  const burst = {
+    id: detail.burstId,
+    target: rectCenter(detail.targetRect),
+    arrived: false,
+    fast: Boolean(detail.matrixFast),
+  };
   const sourceScale = Math.min(
     options?.exaggerated ? 1.75 : 1.25,
     Math.max(0.82, Math.sqrt(detail.sourceRect.width * detail.sourceRect.height) / 145)
@@ -133,6 +147,7 @@ function spawnParticles(
         options?.exaggerated ? 9.4 : 5.8
       ) * sourceScale;
     return {
+      burst,
       x:
         source.x +
         randomBetween(
@@ -153,7 +168,7 @@ function spawnParticles(
       color: PARTICLE_COLORS[index % PARTICLE_COLORS.length],
       mode: "drop",
       bornAt: now,
-      magnetAt: now + randomBetween(350, 500),
+      magnetAt: now + (burst.fast ? randomBetween(90, 150) : randomBetween(350, 500)),
       floorY: floorY + randomBetween(-4, 16),
       spin: randomBetween(0, Math.PI),
       spinVelocity: randomBetween(-0.18, 0.18),
@@ -206,11 +221,8 @@ export default function CreatorXpBurstOverlay() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animationRef = useRef<number | null>(null);
   const particlesRef = useRef<Particle[]>([]);
-  const targetRef = useRef<{ x: number; y: number } | null>(null);
-  const activeBurstIdRef = useRef<string | undefined>(undefined);
-  const arrivalDispatchedRef = useRef(false);
   const lastFrameRef = useRef(0);
-  const [floatingXp, setFloatingXp] = useState<FloatingXp | null>(null);
+  const [floatingXp, setFloatingXp] = useState<FloatingXp[]>([]);
   const floatingXpIdRef = useRef(0);
 
   useEffect(() => {
@@ -234,8 +246,6 @@ export default function CreatorXpBurstOverlay() {
         animationRef.current = null;
       }
       particlesRef.current = [];
-      activeBurstIdRef.current = undefined;
-      arrivalDispatchedRef.current = false;
       ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     };
 
@@ -245,7 +255,6 @@ export default function CreatorXpBurstOverlay() {
       lastFrameRef.current = time;
       ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
-      const target = targetRef.current;
       particlesRef.current = particlesRef.current.filter((particle) => {
         if (particle.mode === "drop" && time >= particle.magnetAt) {
           particle.mode = "magnet";
@@ -263,12 +272,15 @@ export default function CreatorXpBurstOverlay() {
             particle.vx *= 0.72;
           }
           particle.alpha = Math.max(0.72, 1 - (time - particle.bornAt) / 1600);
-        } else if (target) {
+        } else {
+          const { burst } = particle;
+          const { target } = burst;
           const dx = target.x - particle.x;
           const dy = target.y - particle.y;
           const distance = Math.max(1, Math.hypot(dx, dy));
           const magnetAge = Math.max(0, time - particle.magnetAt);
-          const ramp = Math.min(1, magnetAge / MAGNET_DURATION_MS);
+          const duration = burst.fast ? MATRIX_MAGNET_DURATION_MS : MAGNET_DURATION_MS;
+          const ramp = Math.min(1, magnetAge / duration);
           const pull = (0.34 + ramp * 1.18) * (1 + Math.max(0, 120 - distance) / 72);
           particle.vx += (dx / distance) * pull * dt;
           particle.vy += (dy / distance) * pull * dt;
@@ -278,10 +290,16 @@ export default function CreatorXpBurstOverlay() {
           particle.y += particle.vy * dt;
           particle.size = Math.max(0.5, particle.baseSize * Math.min(1, distance / 105));
           particle.alpha = Math.min(1, Math.max(0, distance / 90));
-          if (distance < ARRIVAL_DISTANCE_PX || magnetAge > 1150) {
-            if (!arrivalDispatchedRef.current) {
-              arrivalDispatchedRef.current = true;
-              dispatchCreatorXpBurstArrived(activeBurstIdRef.current);
+          if (burst.fast) {
+            // Converge even from the bottom of a tall viewport.
+            const step = Math.min(1, (dt * 16.67) / Math.max(1, duration - magnetAge));
+            particle.x += (target.x - particle.x) * step;
+            particle.y += (target.y - particle.y) * step;
+          }
+          if (distance < ARRIVAL_DISTANCE_PX || magnetAge >= (burst.fast ? duration : 1150)) {
+            if (!burst.arrived) {
+              burst.arrived = true;
+              dispatchCreatorXpBurstArrived(burst.id);
             }
             return false;
           }
@@ -303,15 +321,17 @@ export default function CreatorXpBurstOverlay() {
       const target = rectCenter(detail.targetRect);
       floatingXpIdRef.current += 1;
       const floatingXpId = floatingXpIdRef.current;
-      setFloatingXp({
+      const amount = detail.amount;
+      if (!amount) return;
+      setFloatingXp((current) => [...current, {
         id: floatingXpId,
         x: target.x,
         y: target.y,
-        amount: detail.amount ?? 10,
-      });
+        amount,
+      }]);
       window.setTimeout(() => {
         setFloatingXp((current) =>
-          current?.id === floatingXpId ? null : current
+          current.filter((label) => label.id !== floatingXpId)
         );
       }, 850);
     };
@@ -330,19 +350,14 @@ export default function CreatorXpBurstOverlay() {
         targetRect: detail.targetRect,
       };
 
-      pulseTarget(resolvedDetail);
-      showFloatingXp(resolvedDetail);
-
       if (prefersReducedMotion()) {
         dispatchCreatorXpBurstArrived(detail.burstId);
         return;
       }
 
-      resize();
+      pulseTarget(resolvedDetail);
+      showFloatingXp(resolvedDetail);
       const now = performance.now();
-      targetRef.current = rectCenter(resolvedDetail.targetRect);
-      activeBurstIdRef.current = detail.burstId;
-      arrivalDispatchedRef.current = false;
       const particles = spawnParticles(resolvedDetail, now);
       particlesRef.current.push(...particles);
       if (animationRef.current === null) {
@@ -369,7 +384,7 @@ export default function CreatorXpBurstOverlay() {
         className="pointer-events-none fixed inset-0 z-[2147483637]"
         aria-hidden="true"
       />
-      {floatingXp ? (
+      {floatingXp.map((floatingXp) => (
         <span
           key={floatingXp.id}
           className="creator-xp-burst-label pointer-events-none fixed z-[2147483638] select-none text-[11px] font-semibold text-[#dcfce7]"
@@ -382,7 +397,7 @@ export default function CreatorXpBurstOverlay() {
         >
           +{floatingXp.amount} XP
         </span>
-      ) : null}
+      ))}
       <style jsx>{`
         .creator-xp-burst-label {
           animation: creator-xp-burst-label 820ms cubic-bezier(0.22, 0.72, 0.24, 1)

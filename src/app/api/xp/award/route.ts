@@ -6,6 +6,7 @@ import {
   ensureCompletionEvent,
   isCompletionSchemaMissing,
   type CompletionEventInput,
+  type ScheduleCompletionRow,
 } from "@/lib/completions/completionEvents";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { resolveScheduleEventSkillContext } from "@/lib/schedule/eventSkillContext";
@@ -117,10 +118,7 @@ const DEFAULT_AMOUNTS: Record<Exclude<RequestXpKind, "manual">, number> = {
 type AwardRequest = z.infer<typeof awardRequestSchema>;
 type ResolvedAwardRequest = AwardRequest & { kind: LiveXpKind };
 
-type ScheduleAwardContext = {
-  id: string;
-  source_type: string | null;
-  source_id: string | null;
+type ScheduleAwardContext = ScheduleCompletionRow & {
   event_name: string | null;
   metadata: Json | null;
 };
@@ -239,7 +237,7 @@ async function loadScheduleAwardContext(
   if (!scheduleInstanceId) return null;
   const { data, error } = await client
     .from("schedule_instances")
-    .select("id, source_type, source_id, event_name, metadata")
+    .select("id, source_type, source_id, event_name, metadata, completed_at, start_utc, end_utc, duration_min")
     .eq("id", scheduleInstanceId)
     .eq("user_id", userId)
     .maybeSingle();
@@ -545,34 +543,23 @@ async function resolveAwardAreaIds({
     )
   );
 
-  if (skillIds.length > 0) {
-    const { data, error } = await client
-      .from("area_skills")
-      .select("area_id")
-      .eq("user_id", userId)
-      .in("skill_id", skillIds);
-    if (error) throw error;
-
-    for (const row of (data ?? []) as AreaSkillAwardRow[]) {
-      if (typeof row.area_id === "string" && row.area_id.length > 0) {
-        areaIds.add(row.area_id);
-      }
-    }
-  }
-
-  if (monumentIds.length > 0) {
-    const { data, error } = await client
-      .from("monuments")
-      .select("id, area_id")
-      .eq("user_id", userId)
-      .in("id", monumentIds);
-    if (error) throw error;
-
-    for (const row of (data ?? []) as unknown as MonumentAreaAwardRow[]) {
-      if (typeof row.area_id === "string" && row.area_id.length > 0) {
-        areaIds.add(row.area_id);
-      }
-    }
+  const [skills, monuments] = await Promise.all([
+    skillIds.length
+      ? client.from("area_skills").select("area_id")
+          .eq("user_id", userId).in("skill_id", skillIds)
+      : null,
+    monumentIds.length
+      ? client.from("monuments").select("id, area_id")
+          .eq("user_id", userId).in("id", monumentIds)
+      : null,
+  ]);
+  if (skills?.error) throw skills.error;
+  if (monuments?.error) throw monuments.error;
+  for (const row of [
+    ...((skills?.data ?? []) as AreaSkillAwardRow[]),
+    ...((monuments?.data ?? []) as unknown as MonumentAreaAwardRow[]),
+  ]) {
+    if (typeof row.area_id === "string" && row.area_id) areaIds.add(row.area_id);
   }
 
   return Array.from(areaIds);
@@ -672,16 +659,6 @@ export async function POST(request: NextRequest) {
       ) as ResolvedAwardRequest;
       surgePayload = eventContext.surge;
       surgeSkillId = eventContext.primarySkillId;
-    } else {
-      const skillBackedSurge = await resolveSkillBackedSurge({
-        client: db,
-        userId: user.id,
-        request: awardRequest,
-        amount,
-        schedule: scheduleAwardContext,
-      });
-      surgePayload = skillBackedSurge?.surge ?? null;
-      surgeSkillId = skillBackedSurge?.primarySkillId ?? null;
     }
     await persistScheduleXpAuditMetadata({
       client: db,
@@ -701,7 +678,7 @@ export async function POST(request: NextRequest) {
 
     const reversible = awardRequest.reversible;
 
-    const [resolvedAreaIds, reversibleStatus] = await Promise.all([
+    const [resolvedAreaIds, reversibleStatus, skillBackedSurge] = await Promise.all([
       resolveAwardAreaIds({
         client: db,
         userId: user.id,
@@ -716,7 +693,17 @@ export async function POST(request: NextRequest) {
             scheduleInstanceId: awardRequest.scheduleInstanceId ?? null,
           })
         : Promise.resolve(null),
+      scheduleSemantics?.isMyListEventBacked
+        ? null
+        : resolveSkillBackedSurge({
+            client: db, userId: user.id, request: awardRequest, amount,
+            schedule: scheduleAwardContext,
+          }),
     ]);
+    if (skillBackedSurge) {
+      surgePayload = skillBackedSurge.surge;
+      surgeSkillId = skillBackedSurge.primarySkillId;
+    }
 
     awardRequest = {
       ...awardRequest,
@@ -782,6 +769,7 @@ export async function POST(request: NextRequest) {
           client: db,
           userId: user.id,
           input: completionInput,
+          ownedSchedule: scheduleAwardContext,
         });
         completionEventId = amount > 0 ? completion.id : null;
       } catch (error) {
