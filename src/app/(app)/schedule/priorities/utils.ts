@@ -228,6 +228,13 @@ export function parseGlobalRank(value?: number | string | null): number | undefi
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+export function compareProjectTasks(
+  a: { id?: string | null; created_at?: string | null },
+  b: { id?: string | null; created_at?: string | null },
+) {
+  return (a.created_at ?? "").localeCompare(b.created_at ?? "") || (a.id ?? "").localeCompare(b.id ?? "");
+}
+
 export function compareRankValues(a?: number, b?: number): number {
   const normalize = (value?: number): number =>
     typeof value === "number" && Number.isFinite(value) && value > 0

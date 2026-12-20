@@ -85,8 +85,8 @@ export default defineConfig({
         replacement: path.resolve(projectRoot, "components/ui/textarea.tsx"),
       },
       {
-        find: "@/components/auth/AuthProvider",
-        replacement: path.resolve(projectRoot, "components/auth/AuthProvider.tsx"),
+        find: /^@\/components\/(auth\/AuthProvider|loading\/BloomingHexagonLoader)$/,
+        replacement: path.resolve(projectRoot, "components/$1.tsx"),
       },
       {
         find: "@/components/entitlement/EntitlementProvider",

@@ -1,11 +1,8 @@
 "use client";
 
+import { GoalReveal } from "./GoalReveal";
 import type React from "react";
-import {
-  AnimatePresence,
-  motion,
-  useReducedMotion,
-} from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   createContext,
   useCallback,
@@ -89,28 +86,6 @@ function reportCampaignDrawerXpTiming(
   }
   console.info(`Campaign drawer XP timing: ${label}`, detail);
 }
-
-const compactNestedTaskPanelMotion = {
-  hidden: { opacity: 0, height: 0, y: -3 },
-  visible: {
-    opacity: 1,
-    height: "auto",
-    y: 0,
-    transition: {
-      duration: 0.48,
-      ease: [0.16, 1, 0.3, 1],
-    },
-  },
-  exit: {
-    opacity: 0,
-    height: 0,
-    y: -2,
-    transition: {
-      duration: 0.38,
-      ease: [0.4, 0, 0.2, 1],
-    },
-  },
-} as const;
 
 const campaignDrawerTaskLayoutTransition = {
   duration: 0.34,
@@ -254,7 +229,6 @@ export function ProjectRow({
     taskInteractionContext.onTaskToggleCompletion;
   const toast = useToastHelpers();
   const fabCreation = useFabCreation();
-  const prefersReducedMotion = useReducedMotion();
   const isCompactNested = variant === "compactNested";
   const hasTasks = project.tasks.length > 0;
   const canExpandTasks = hasTasks || isCompactNested;
@@ -1107,69 +1081,60 @@ export function ProjectRow({
           )}
         </div>
         {isCompactNested && (
-          <AnimatePresence initial={false}>
-            {open ? (
-              <motion.div
-                id={`project-${project.id}`}
-                className={`relative mt-1 overflow-hidden border-0 bg-black/[0.12] py-1 pl-2.5 pr-0 sm:mt-1.5 sm:py-1.5 sm:pl-3 ${
-                  !hasTasks ? "min-h-[42px] pb-2 sm:min-h-[44px] sm:pb-2" : ""
-                } ${
-                  isCompleted
-                    ? "text-emerald-50 shadow-[inset_1px_0_0_rgba(110,231,183,0.2)]"
-                    : "text-white/72 shadow-[inset_1px_0_0_rgba(255,255,255,0.12)]"
-                }`}
-                variants={
-                  prefersReducedMotion ? undefined : compactNestedTaskPanelMotion
-                }
-                initial={prefersReducedMotion ? { opacity: 0 } : "hidden"}
-                animate={prefersReducedMotion ? { opacity: 1 } : "visible"}
-                exit={prefersReducedMotion ? { opacity: 0 } : "exit"}
-                transition={prefersReducedMotion ? { duration: 0.12 } : undefined}
+          <GoalReveal open={open}>
+            <div
+              id={`project-${project.id}`}
+              className={`relative mt-1 overflow-hidden border-0 bg-black/[0.12] py-1 pl-2.5 pr-0 sm:mt-1.5 sm:py-1.5 sm:pl-3 ${
+                !hasTasks ? "min-h-[42px] pb-2 sm:min-h-[44px] sm:pb-2" : ""
+              } ${
+                isCompleted
+                  ? "text-emerald-50 shadow-[inset_1px_0_0_rgba(110,231,183,0.2)]"
+                  : "text-white/72 shadow-[inset_1px_0_0_rgba(255,255,255,0.12)]"
+              }`}
+            >
+              <ProjectTasksList
+                visibleTasks={visibleTasks}
+                hiddenCount={hiddenCount}
+                tertiaryTextClass={tertiaryTextClass}
+                completedTaskRowClass={completedTaskRowClass}
+                incompleteTaskRowClass={incompleteTaskRowClass}
+                completedTaskMarkerClass={completedTaskMarkerClass}
+                incompleteTaskMarkerClass={incompleteTaskMarkerClass}
+                isTaskCompleted={(task) => {
+                  const overrideCompleted = campaignDrawerRowOverrideCompleted(
+                    taskCompletionOverrides?.[
+                      campaignDrawerTaskRowKey(task.id)
+                    ]
+                  );
+                  return overrideCompleted ?? isTaskComplete(task);
+                }}
+                onTaskPointerDown={handleTaskPointerDown}
+                onTaskPointerUp={handleTaskPointerUp}
+                onTaskPointerCancel={handleTaskPointerCancel}
+                onTaskClick={handleTaskClick}
+                onTaskCheckboxPointerDown={handleTaskPointerDown}
+                campaignDrawerXpSource={campaignDrawerXpSource}
+                compact
+                goalId={goalId}
+                projectId={project.id}
+                onTaskToggleCompletion={onTaskToggleCompletion}
+              />
+              <button
+                type="button"
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                }}
+                onClick={handleAddTaskClick}
+                disabled={!fabCreation}
+                className="relative z-10 mt-1.5 ml-auto flex min-h-6 w-fit items-center justify-end gap-2 rounded-md bg-transparent px-0 text-[12px] font-medium leading-none text-white/42 transition hover:text-white/68 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/18 disabled:cursor-not-allowed disabled:opacity-35"
               >
-                <ProjectTasksList
-                  visibleTasks={visibleTasks}
-                  hiddenCount={hiddenCount}
-                  tertiaryTextClass={tertiaryTextClass}
-                  completedTaskRowClass={completedTaskRowClass}
-                  incompleteTaskRowClass={incompleteTaskRowClass}
-                  completedTaskMarkerClass={completedTaskMarkerClass}
-                  incompleteTaskMarkerClass={incompleteTaskMarkerClass}
-                  isTaskCompleted={(task) => {
-                    const overrideCompleted = campaignDrawerRowOverrideCompleted(
-                      taskCompletionOverrides?.[
-                        campaignDrawerTaskRowKey(task.id)
-                      ]
-                    );
-                    return overrideCompleted ?? isTaskComplete(task);
-                  }}
-                  onTaskPointerDown={handleTaskPointerDown}
-                  onTaskPointerUp={handleTaskPointerUp}
-                  onTaskPointerCancel={handleTaskPointerCancel}
-                  onTaskClick={handleTaskClick}
-                  onTaskCheckboxPointerDown={handleTaskPointerDown}
-                  campaignDrawerXpSource={campaignDrawerXpSource}
-                  compact
-                  goalId={goalId}
-                  projectId={project.id}
-                  onTaskToggleCompletion={onTaskToggleCompletion}
-                />
-                <button
-                  type="button"
-                  onPointerDown={(event) => {
-                    event.stopPropagation();
-                  }}
-                  onClick={handleAddTaskClick}
-                  disabled={!fabCreation}
-                  className="relative z-10 mt-1.5 ml-auto flex min-h-6 w-fit items-center justify-end gap-2 rounded-md bg-transparent px-0 text-[12px] font-medium leading-none text-white/42 transition hover:text-white/68 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/18 disabled:cursor-not-allowed disabled:opacity-35"
-                >
-                  <span>Add task</span>
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/18 bg-transparent">
-                    <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                  </span>
-                </button>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
+                <span>Add task</span>
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/18 bg-transparent">
+                  <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                </span>
+              </button>
+            </div>
+          </GoalReveal>
         )}
         {hasTasks && !isCompactNested && (
           <div

@@ -2454,6 +2454,7 @@ function MatrixTodoRow({
   meta,
   trailingAction,
   density = "default",
+  dashboardCheckbox = false,
   onToggle,
   onOpen,
 }: {
@@ -2464,6 +2465,7 @@ function MatrixTodoRow({
   meta?: string | null;
   trailingAction?: ReactNode;
   density?: MatrixTodoRowDensity;
+  dashboardCheckbox?: boolean;
   onToggle(source: MatrixXpSourceCapture): void;
   onOpen?: () => void;
 }) {
@@ -2483,9 +2485,11 @@ function MatrixTodoRow({
       }
       className={cn(
         "group/todo-row flex w-full min-w-0 items-center rounded-lg bg-transparent text-left text-white/84 transition-colors hover:bg-white/[0.035] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25",
-        density === "compact"
-          ? "min-h-[30px] gap-1.5 py-0.5 pl-0.5 pr-1.5 text-[13px]"
-          : "min-h-8 gap-2 py-1 pl-1 pr-2 text-sm",
+        dashboardCheckbox
+          ? "min-h-10 gap-1.5 pr-2 text-sm"
+          : density === "compact"
+            ? "min-h-[30px] gap-1.5 py-0.5 pl-0.5 pr-1.5 text-[13px]"
+            : "min-h-8 gap-2 py-1 pl-1 pr-2 text-sm",
         onOpen ? "cursor-pointer" : null,
         disabled ? "opacity-60" : null
       )}
@@ -2512,31 +2516,66 @@ function MatrixTodoRow({
         onTouchStart={(event) => event.stopPropagation()}
         onTouchEnd={(event) => event.stopPropagation()}
         className={cn(
-          "relative z-10 flex shrink-0 items-center justify-center rounded-md outline-none disabled:cursor-wait focus-visible:ring-2 focus-visible:ring-white/35",
-          density === "compact" ? "h-7 w-7" : "size-8"
+          "relative z-10 flex shrink-0 items-center justify-center outline-none disabled:cursor-wait focus-visible:ring-2 focus-visible:ring-white/35",
+          // Extend the hit area into the row height and the gap before the glyph.
+          dashboardCheckbox
+            ? "size-[22px] rounded-full p-0 after:absolute after:-inset-y-[5px] after:left-0 after:-right-1.5"
+            : density === "compact"
+              ? "h-7 w-7 rounded-md"
+              : "size-8 rounded-md"
         )}
       >
-        <span
-          className={cn(
-            "relative flex h-4 w-4 items-center justify-center rounded-[0.32rem] border transition",
-            completed
-              ? "shimmer-border-complete focus-pomo-start-glint isolate z-0 overflow-hidden border-green-900/45 bg-[linear-gradient(155deg,rgba(34,197,94,0.94)_0%,rgba(22,163,74,0.97)_48%,rgba(21,128,61,0.98)_100%)] text-white shadow-[0_8px_16px_rgba(3,83,45,0.24),inset_0_1px_0_rgba(255,255,255,0.045),inset_0_-2px_8px_rgba(0,0,0,0.11)] ring-1 ring-green-900/45"
-              : "border-white/16 bg-black/24 text-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-          )}
-        >
+        {dashboardCheckbox ? (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "box-border flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full border p-0 transition",
+              completed
+                ? "border-emerald-200/45 bg-emerald-500 text-white"
+                : "border-white/25 bg-black/20 text-transparent"
+            )}
+          >
+            {completed ? (
+              <svg
+                viewBox="0 0 24 24"
+                className="h-3 w-3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m5 12 4 4L19 6" />
+              </svg>
+            ) : null}
+          </span>
+        ) : (
           <span
             className={cn(
-              "h-2 w-1.5 rotate-45 border-b-2 border-r-2 border-current transition-opacity",
-              completed ? "opacity-100" : "opacity-0"
+              "relative flex h-4 w-4 items-center justify-center rounded-[0.32rem] border transition",
+              completed
+                ? "shimmer-border-complete focus-pomo-start-glint isolate z-0 overflow-hidden border-green-900/45 bg-[linear-gradient(155deg,rgba(34,197,94,0.94)_0%,rgba(22,163,74,0.97)_48%,rgba(21,128,61,0.98)_100%)] text-white shadow-[0_8px_16px_rgba(3,83,45,0.24),inset_0_1px_0_rgba(255,255,255,0.045),inset_0_-2px_8px_rgba(0,0,0,0.11)] ring-1 ring-green-900/45"
+                : "border-white/16 bg-black/24 text-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
             )}
-          />
-        </span>
+          >
+            <span
+              className={cn(
+                "h-2 w-1.5 rotate-45 border-b-2 border-r-2 border-current transition-opacity",
+                completed ? "opacity-100" : "opacity-0"
+              )}
+            />
+          </span>
+        )}
       </button>
       {glyph ? (
         <span
           className={cn(
             "flex shrink-0 items-center justify-center truncate leading-none text-white/70",
-            density === "compact" ? "h-3.5 w-3.5 text-[0.72rem]" : "h-4 w-4 text-[0.78rem]",
+            dashboardCheckbox
+              ? "size-[18px] text-[14px]"
+              : density === "compact"
+                ? "h-3.5 w-3.5 text-[0.72rem]"
+                : "h-4 w-4 text-[0.78rem]",
             completed ? "text-white/42" : null
           )}
           aria-hidden="true"
@@ -10049,6 +10088,7 @@ export function MatrixContent({
                     <div className="max-h-48 space-y-0.5 overflow-y-auto pr-1">
                       {dashboardItems.map((item) => <MatrixTodoRow
                         key={item.key}
+                        dashboardCheckbox
                         title={item.title}
                         glyph={item.glyph}
                         completed={item.completed}

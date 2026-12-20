@@ -7,6 +7,7 @@ import {
 } from "./config";
 
 export type TaskLite = {
+  created_at?: string | null;
   id: string;
   name: string;
   priority: string;

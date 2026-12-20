@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   type CSSProperties as ReactCSSProperties,
   useEffect,
@@ -95,6 +96,8 @@ import {
   type NoteSlashTextareaHandle,
 } from "@/components/notes/NoteSlashTextarea";
 import {
+  compareProjectTasks,
+  compareRankValues,
   PRIORITY_LABELS,
   PRIORITY_ORDER,
   normalizePriority,
@@ -704,6 +707,13 @@ function sanitizePinnedSourceRow(value: unknown): MyListPinnedSourceRow | null {
     active: typeof record.active === "boolean" ? record.active : null,
     goalId: typeof record.goalId === "string" ? record.goalId : null,
     projectId: readTrimmedString(record.projectId),
+    tasks: sourceType === "PROJECT" && Array.isArray(record.tasks)
+      ? sanitizePinnedSourceRows(record.tasks)
+      : undefined,
+    globalRank: typeof record.globalRank === "number" ? record.globalRank : undefined,
+    priorityOrder: typeof record.priorityOrder === "number" ? record.priorityOrder : undefined,
+    sourceCompleted: record.sourceCompleted === true,
+    created_at: readTrimmedString(record.created_at),
     rowKind:
       record.rowKind === MY_LIST_STANDALONE_PINNED_SOURCE_ROW_KIND
         ? MY_LIST_STANDALONE_PINNED_SOURCE_ROW_KIND
@@ -932,9 +942,31 @@ function readCompletedAtFromUnknown(value: unknown): string | null {
     : null;
 }
 
-function isProjectCompletionStage(stage: string | null | undefined) {
-  return stage?.toString().trim().toUpperCase() === "RELEASE";
+export function isMyListProjectComplete(project: MyListPinnedSourceRow) {
+  return (
+    Boolean(project.completedAt || project.sourceCompleted) ||
+    ["RELEASE", "COMPLETE", "COMPLETED", "DONE"].includes(
+      project.stage?.trim().toUpperCase() ?? "",
+    )
+  );
 }
+
+export function comparePinnedRows(
+  a: MyListPinnedSourceRow,
+  b: MyListPinnedSourceRow,
+) {
+  return (
+    compareRankValues(a.globalRank, b.globalRank) ||
+    PRIORITY_ORDER.indexOf(a.priorityId ?? normalizePriority(a.priority)) -
+      PRIORITY_ORDER.indexOf(b.priorityId ?? normalizePriority(b.priority)) ||
+    compareRankValues(a.priorityOrder, b.priorityOrder) ||
+    a.id.localeCompare(b.id) ||
+    a.sourceType.localeCompare(b.sourceType)
+  );
+}
+
+const COMPLETED_TOGGLE_CLASS =
+  "mx-auto block px-3 py-1 text-center text-xs font-medium text-white/38 outline-none transition hover:text-white/58 focus-visible:ring-2 focus-visible:ring-white/30";
 
 function isPinnedGoalCompleted(goal: MyListPinnedGoalRow) {
   return normalizeGoalStatus(goal.stage, goal.active) === "COMPLETED";
@@ -967,6 +999,11 @@ type MyListTaskOverride = {
 };
 
 export type MyListPinnedSourceRow = {
+  globalRank?: number;
+  priorityOrder?: number;
+  created_at?: string | null;
+  tasks?: MyListPinnedSourceRow[];
+  sourceCompleted?: boolean;
   id: string;
   sourceType: MyListPinnableSourceType;
   rowKind?: typeof MY_LIST_STANDALONE_PINNED_SOURCE_ROW_KIND;
@@ -991,6 +1028,14 @@ export type MyListPinnedSourceRow = {
   isPinned?: boolean;
   completedAt?: string | null;
 };
+
+function isLinkedTask(row: MyListPinnedSourceRow) {
+  return row.sourceType === "TASK" && Boolean(row.goalId || row.projectId);
+}
+
+export function isMyListTaskComplete(task: MyListPinnedSourceRow) {
+  return Boolean(task.completedAt) || task.stage?.trim().toUpperCase() === "PERFECT";
+}
 
 export type MyListPinnedGoalRow = MyListPinnedSourceRow & {
   sourceType: "GOAL";
@@ -1758,6 +1803,16 @@ export function MyListSheet({
   );
   const [areCompletedTodosVisible, setAreCompletedTodosVisible] =
     useState(false);
+  const [expandedCompletedParents, setExpandedCompletedParents] = useState(
+    new Set<string>(),
+  );
+  const [sessionPinnedRows, setSessionPinnedRows] = useState(new Set<string>());
+  const keepPinnedInSession = (row: MyListPinnedSourceRow) => {
+    setSessionPinnedRows((current) =>
+      new Set(current).add(`${row.sourceType}:${row.id}`),
+    );
+  };
+
   const [expandedPinnedGoalIds, setExpandedPinnedGoalIds] = useState<
     Set<string>
   >(() => new Set());
@@ -2265,12 +2320,13 @@ export function MyListSheet({
   const visiblePinnedGoalRows = useMemo(
     () =>
       isDefaultMyList
-        ? (pinnedGoalRows ?? []).filter(
-            (row) => row.sourceType === "GOAL" && row.id && row.title,
-          )
+        ? (pinnedGoalRows ?? [])
+            .filter((row) => row.sourceType === "GOAL" && row.id && row.title)
+            .sort(comparePinnedRows)
         : [],
     [isDefaultMyList, pinnedGoalRows],
   );
+
   const groupablePinnedSourceRows = useMemo(
     () => visiblePinnedSourceRows,
     [visiblePinnedSourceRows],
@@ -2429,6 +2485,7 @@ export function MyListSheet({
         }
 
         if (visibleRow.rowType === "pinnedSource") {
+          if (isLinkedTask(visibleRow.row)) return !isMyListTaskComplete(visibleRow.row);
           return !pinnedSourceCompletions[
             `${visibleRow.row.sourceType}:${visibleRow.row.id}`
           ];
@@ -2470,7 +2527,9 @@ export function MyListSheet({
             pinnedSourceCompletions[
               `${visibleRow.row.sourceType}:${visibleRow.row.id}`
             ] ?? null;
-          done = Boolean(completedAt);
+          done = isLinkedTask(visibleRow.row)
+            ? isMyListTaskComplete(visibleRow.row)
+            : Boolean(completedAt);
         } else {
           const override = taskOverrides[visibleRow.task.id];
           const hasCompletionOverride = Boolean(
@@ -3502,6 +3561,32 @@ export function MyListSheet({
     },
     [cancelTodoRowPressesForCheckbox],
   );
+
+  const toggleLinkedTask = (
+    row: MyListPinnedSourceRow,
+    input: HTMLInputElement,
+  ) => {
+    if (pendingTaskIds.has(row.id)) return;
+    if (input.checked) {
+      keepPinnedInSession(row);
+      const pin = todoSourceRows.find(
+        (item) =>
+          item.rowType === "pinnedSource" &&
+          item.row.sourceType === "TASK" &&
+          item.row.id === row.id,
+      );
+      if (pin) keepTodoInSession(pin);
+    }
+    const source = input.closest("[data-my-list-checkbox]") ?? input;
+    void onToggleTask(
+      row.id,
+      toCreatorXpBurstRect(source.getBoundingClientRect()),
+      {
+        skillId: row.skillId ?? null,
+        monumentId: row.skillMonumentId ?? row.monumentId ?? null,
+      },
+    );
+  };
 
   const togglePinnedGoalExpanded = useCallback((goalId: string) => {
     setExpandedPinnedGoalIds((currentIds) => {
@@ -6211,6 +6296,11 @@ export function MyListSheet({
   }, [open]);
 
   useEffect(() => {
+    setExpandedCompletedParents(new Set());
+    setSessionPinnedRows(new Set());
+  }, [open, userId]);
+
+  useEffect(() => {
     setTaskOverrides((currentOverrides) => {
       let changed = false;
       const nextOverrides = { ...currentOverrides };
@@ -6288,6 +6378,261 @@ export function MyListSheet({
       setIsCreatingList(false);
     }
   }, [isCreatingList, newListName, userId]);
+
+  function renderProjectToggle(project: MyListPinnedSourceRow, key: string) {
+    const expanded = expandedPinnedProjectIds.has(key);
+    return (
+      <button
+        type="button"
+        aria-label={`${expanded ? "Collapse" : "Expand"} tasks for ${project.title}`}
+        aria-expanded={expanded}
+        onClick={(event) => {
+          event.stopPropagation();
+          togglePinnedProjectExpanded(key);
+        }}
+        tabIndex={open ? 0 : -1}
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/40 outline-none transition hover:bg-white/[0.06] hover:text-white/75 focus-visible:ring-2 focus-visible:ring-white/30"
+      >
+        <ChevronDown
+          className={clsx(
+            "h-3.5 w-3.5 transition-transform",
+            expanded && "rotate-180",
+          )}
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />
+      </button>
+    );
+  }
+
+  function renderGoalChildren(goal: MyListPinnedGoalRow, completed: boolean) {
+    const tasksByProject = new Map(
+      goal.projects.map((project) => [project.id, [] as MyListPinnedSourceRow[]]),
+    );
+    const children = [...goal.projects, ...(goal.habits ?? [])];
+    for (const task of goal.tasks ?? []) {
+      const tasks = task.projectId && tasksByProject.get(task.projectId);
+      if (tasks) tasks.push(task);
+      else children.push(task);
+    }
+    return children.length ? (
+      renderChildren(`GOAL:${goal.id}`, children, completed, {
+        kind: "goal",
+        tasksByProject,
+      })
+    ) : (
+      <div className="py-1.5 pl-11 text-[0.68rem] text-white/34">
+        No linked items.
+      </div>
+    );
+  }
+
+  function renderChildren(
+    parentKey: string,
+    children: MyListPinnedSourceRow[],
+    parentDone: boolean,
+    parent:
+      | { kind: "goal"; tasksByProject: Map<string, MyListPinnedSourceRow[]> }
+      | { kind: "nestedProject" | "standaloneProject" },
+  ): ReactNode {
+    const tasksByProject =
+      parent.kind === "goal" ? parent.tasksByProject : undefined;
+    function childDone(row: MyListPinnedSourceRow) {
+      if (row.sourceType === "PROJECT") return isMyListProjectComplete(row);
+      if (row.sourceType === "TASK") return isMyListTaskComplete(row);
+      const key = `${row.sourceType}:${row.id}`;
+      return Boolean(
+        key in pinnedSourceCompletions
+          ? pinnedSourceCompletions[key]
+          : row.completedAt,
+      );
+    }
+    const active: MyListPinnedSourceRow[] = [];
+    const completed: MyListPinnedSourceRow[] = [];
+    for (const row of [...children].sort(
+      tasksByProject ? comparePinnedRows : compareProjectTasks,
+    )) {
+      const held = sessionPinnedRows.has(`${row.sourceType}:${row.id}`);
+      (childDone(row) && !held ? completed : active).push(row);
+    }
+    const expanded = expandedCompletedParents.has(parentKey);
+    const renderRow = (descendant: MyListPinnedSourceRow) => {
+      const completionKey = `${descendant.sourceType}:${descendant.id}`;
+      const isNestedProject = descendant.sourceType === "PROJECT";
+      const isTask = descendant.sourceType === "TASK";
+      const projectKey = `${parentKey}/PROJECT:${descendant.id}`;
+      const projectTasks = tasksByProject?.get(descendant.id) ?? [];
+      const done = childDone(descendant);
+      const isProjectCompletionPending =
+        isNestedProject &&
+        pendingPinnedGoalProjectCompletionIds.has(descendant.id);
+      const canToggleCompletion = isNestedProject
+        ? Boolean(onTogglePinnedGoalProjectCompletion) &&
+          !isProjectCompletionPending
+        : isTask
+          ? !pendingTaskIds.has(descendant.id)
+          : descendant.isPinned === true;
+      const checkboxId = `my-list-${parent.kind === "standaloneProject" ? "project" : "goal"}-${descendant.sourceType.toLowerCase()}-${descendant.id}`;
+
+      return (
+        <Fragment key={completionKey}>
+          <div
+            className={clsx(
+              "flex min-h-8 min-w-0 items-center gap-2 rounded-lg py-1 pr-1.5 text-sm transition-colors hover:bg-white/[0.035]",
+              parent.kind === "nestedProject" ? "pl-11" : "pl-7",
+            )}
+          >
+            <span
+              data-my-list-checkbox
+              onPointerDown={stopMyListCheckboxInteraction}
+              onTouchStart={stopMyListCheckboxInteraction}
+              onMouseDown={stopMyListCheckboxInteraction}
+              onClick={stopMyListCheckboxInteraction}
+              className="-m-1.5 flex h-7 w-7 shrink-0 items-center justify-center"
+            >
+              <input
+                id={checkboxId}
+                type="checkbox"
+                checked={done}
+                disabled={!canToggleCompletion}
+                onChange={(event) => {
+                  if (!canToggleCompletion) return;
+                  const checked = event.target.checked;
+                  if (checked && !isTask) keepPinnedInSession(descendant);
+
+                  if (isTask) {
+                    toggleLinkedTask(descendant, event.currentTarget);
+                    return;
+                  }
+                  if (isNestedProject) {
+                    const sourceElement = event.currentTarget.closest(
+                      "[data-my-list-checkbox]",
+                    );
+                    const sourceRect =
+                      sourceElement instanceof HTMLElement
+                        ? toCreatorXpBurstRect(
+                            sourceElement.getBoundingClientRect(),
+                          )
+                        : null;
+                    setPendingPinnedGoalProjectCompletionIds((currentIds) => {
+                      const nextIds = new Set(currentIds);
+                      nextIds.add(descendant.id);
+                      return nextIds;
+                    });
+                    void Promise.resolve(
+                      onTogglePinnedGoalProjectCompletion?.(
+                        descendant,
+                        checked,
+                        sourceRect,
+                      ),
+                    )
+                      .catch((error) => {
+                        console.error(
+                          "Pinned Goal Project completion failed",
+                          error,
+                        );
+                      })
+                      .finally(() => {
+                        setPendingPinnedGoalProjectCompletionIds((currentIds) => {
+                          const nextIds = new Set(currentIds);
+                          nextIds.delete(descendant.id);
+                          return nextIds;
+                        });
+                      });
+                    return;
+                  }
+
+                  const nextCompletedAt = checked
+                    ? new Date().toISOString()
+                    : null;
+                  setPinnedSourceCompletions((current) => ({
+                    ...current,
+                    [completionKey]: nextCompletedAt,
+                  }));
+                  onTogglePinnedSourceCompletion?.(descendant, nextCompletedAt);
+                }}
+                tabIndex={open && canToggleCompletion ? 0 : -1}
+                className="peer sr-only"
+              />
+              <label
+                htmlFor={checkboxId}
+                aria-label={
+                  canToggleCompletion
+                    ? done
+                      ? `Mark ${descendant.sourceType.toLowerCase()} incomplete`
+                      : `Mark ${descendant.sourceType.toLowerCase()} complete`
+                    : `${descendant.sourceType.toLowerCase()} completion is unavailable`
+                }
+                className={clsx(
+                  "relative flex h-4 w-4 shrink-0 items-center justify-center rounded-[0.32rem] border transition peer-focus-visible:ring-2 peer-focus-visible:ring-white/35 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-zinc-950",
+                  done
+                    ? "shimmer-border-complete focus-pomo-start-glint isolate z-0 overflow-hidden border-green-900/45 bg-[linear-gradient(155deg,rgba(34,197,94,0.94)_0%,rgba(22,163,74,0.97)_48%,rgba(21,128,61,0.98)_100%)] text-white ring-1 ring-green-900/45"
+                    : "border-white/16 bg-black/24 text-transparent",
+                  canToggleCompletion
+                    ? "cursor-pointer"
+                    : "cursor-default opacity-55",
+                )}
+              >
+                <span
+                  className={clsx(
+                    "h-2 w-1.5 rotate-45 border-b-2 border-r-2 border-current transition-opacity",
+                    done ? "opacity-100" : "opacity-0",
+                  )}
+                />
+              </label>
+            </span>
+            <span
+              className="flex h-4 w-4 shrink-0 items-center justify-center text-center text-[0.78rem] leading-none text-white/70"
+              aria-hidden="true"
+            >
+              {resolvePinnedSourceIcon(descendant)}
+            </span>
+            <span
+              className={clsx(
+                "min-w-0 flex-1 truncate text-[0.74rem] leading-snug",
+                done ? "text-white/35 line-through" : "text-white/68",
+              )}
+            >
+              {descendant.title}
+            </span>
+            {isNestedProject &&
+              projectTasks.length > 0 &&
+              renderProjectToggle(descendant, projectKey)}
+          </div>
+          {isNestedProject &&
+            expandedPinnedProjectIds.has(projectKey) &&
+            renderChildren(projectKey, projectTasks, done, {
+              kind: "nestedProject",
+            })}
+        </Fragment>
+      );
+    };
+    return (
+      <>
+        {active.map(renderRow)}
+        {completed.length > 0 && !parentDone && (
+          <button
+            type="button"
+            className={COMPLETED_TOGGLE_CLASS}
+            aria-expanded={expanded}
+            tabIndex={open ? 0 : -1}
+            onClick={(event) => {
+              event.stopPropagation();
+              setExpandedCompletedParents((current) => {
+                const next = new Set(current);
+                if (expanded) next.delete(parentKey);
+                else next.add(parentKey);
+                return next;
+              });
+            }}
+          >
+            {expanded ? "Hide completed" : "Show completed"}
+          </button>
+        )}
+        {(parentDone || expanded) && completed.map(renderRow)}
+      </>
+    );
+  }
 
   return (
     <motion.aside
@@ -6728,24 +7073,6 @@ export function MyListSheet({
                   {visiblePinnedGoalRows.map((goal) => {
                     const expanded = expandedPinnedGoalIds.has(goal.id);
                     const goalCompleted = isPinnedGoalCompleted(goal);
-                    const goalTasks = goal.tasks ?? [];
-                    const descendantRows = [
-                      ...goal.projects.flatMap((project) => [
-                        project,
-                        ...(expandedPinnedProjectIds.has(project.id)
-                          ? goalTasks.filter(
-                              (task) => task.projectId === project.id,
-                            )
-                          : []),
-                      ]),
-                      ...goalTasks.filter(
-                        (task) =>
-                          !goal.projects.some(
-                            (project) => project.id === task.projectId,
-                          ),
-                      ),
-                      ...(goal.habits ?? []),
-                    ];
                     return (
                       <div key={`pinned-goal:${goal.id}`} className="min-w-0">
                         <div className="flex h-8 items-center pr-1.5">
@@ -6770,7 +7097,10 @@ export function MyListSheet({
                             >
                               {resolvePinnedSourceIcon(goal)}
                             </span>
-                            <span className="min-w-0 flex-1 truncate text-[0.78rem] font-medium text-white/86">
+                            <span className={clsx(
+                              "min-w-0 flex-1 truncate text-[0.78rem] font-medium",
+                              goalCompleted ? "text-white/35 line-through" : "text-white/86",
+                            )}>
                               {goal.title}
                             </span>
                             <ChevronDown
@@ -6789,225 +7119,7 @@ export function MyListSheet({
                             id={`pinned-goal-projects:${goal.id}`}
                             className="pb-1"
                           >
-                            {descendantRows.length > 0 ? (
-                              descendantRows.map((descendant) => {
-                                const completionKey = `${descendant.sourceType}:${descendant.id}`;
-                                const isNestedProject =
-                                  descendant.sourceType === "PROJECT";
-                                const isNestedProjectTask =
-                                  !isNestedProject &&
-                                  Boolean(
-                                    descendant.projectId &&
-                                    goal.projects.some(
-                                      (project) =>
-                                        project.id === descendant.projectId,
-                                    ),
-                                  );
-                                const hasProjectTasks =
-                                  isNestedProject &&
-                                  goalTasks.some(
-                                    (task) => task.projectId === descendant.id,
-                                  );
-                                const completedAt = isNestedProject
-                                  ? (descendant.completedAt ?? null)
-                                  : (pinnedSourceCompletions[completionKey] ??
-                                    null);
-                                const done = isNestedProject
-                                  ? Boolean(completedAt) ||
-                                    isProjectCompletionStage(descendant.stage)
-                                  : Boolean(completedAt);
-                                const isProjectCompletionPending =
-                                  isNestedProject &&
-                                  pendingPinnedGoalProjectCompletionIds.has(
-                                    descendant.id,
-                                  );
-                                const canToggleCompletion = isNestedProject
-                                  ? Boolean(
-                                      onTogglePinnedGoalProjectCompletion,
-                                    ) && !isProjectCompletionPending
-                                  : descendant.isPinned === true;
-                                const checkboxId = `my-list-goal-${descendant.sourceType.toLowerCase()}-${descendant.id}`;
-
-                                return (
-                                  <div
-                                    key={`${descendant.sourceType}:${descendant.id}`}
-                                    className={clsx(
-                                      "flex min-h-8 min-w-0 items-center gap-2 rounded-lg py-1 pr-2 text-sm transition-colors hover:bg-white/[0.025]",
-                                      isNestedProjectTask ? "pl-10" : "pl-5",
-                                    )}
-                                  >
-                                    <span
-                                      data-my-list-checkbox
-                                      onPointerDown={
-                                        stopMyListCheckboxInteraction
-                                      }
-                                      onTouchStart={
-                                        stopMyListCheckboxInteraction
-                                      }
-                                      onMouseDown={
-                                        stopMyListCheckboxInteraction
-                                      }
-                                      onClick={stopMyListCheckboxInteraction}
-                                      className="-m-1.5 flex h-7 w-7 shrink-0 items-center justify-center"
-                                    >
-                                      <input
-                                        id={checkboxId}
-                                        type="checkbox"
-                                        checked={done}
-                                        disabled={!canToggleCompletion}
-                                        onChange={(event) => {
-                                          if (!canToggleCompletion) return;
-                                          const checked = event.target.checked;
-
-                                          if (isNestedProject) {
-                                            const sourceElement =
-                                              event.currentTarget.closest(
-                                                "[data-my-list-checkbox]",
-                                              );
-                                            const sourceRect =
-                                              sourceElement instanceof
-                                              HTMLElement
-                                                ? toCreatorXpBurstRect(
-                                                    sourceElement.getBoundingClientRect(),
-                                                  )
-                                                : null;
-                                            setPendingPinnedGoalProjectCompletionIds(
-                                              (currentIds) => {
-                                                const nextIds = new Set(
-                                                  currentIds,
-                                                );
-                                                nextIds.add(descendant.id);
-                                                return nextIds;
-                                              },
-                                            );
-                                            void Promise.resolve(
-                                              onTogglePinnedGoalProjectCompletion?.(
-                                                descendant,
-                                                checked,
-                                                sourceRect,
-                                              ),
-                                            )
-                                              .catch((error) => {
-                                                console.error(
-                                                  "Pinned Goal Project completion failed",
-                                                  error,
-                                                );
-                                              })
-                                              .finally(() => {
-                                                setPendingPinnedGoalProjectCompletionIds(
-                                                  (currentIds) => {
-                                                    const nextIds = new Set(
-                                                      currentIds,
-                                                    );
-                                                    nextIds.delete(
-                                                      descendant.id,
-                                                    );
-                                                    return nextIds;
-                                                  },
-                                                );
-                                              });
-                                            return;
-                                          }
-
-                                          const nextCompletedAt = checked
-                                            ? new Date().toISOString()
-                                            : null;
-                                          setPinnedSourceCompletions(
-                                            (current) => ({
-                                              ...current,
-                                              [completionKey]: nextCompletedAt,
-                                            }),
-                                          );
-                                          onTogglePinnedSourceCompletion?.(
-                                            descendant,
-                                            nextCompletedAt,
-                                          );
-                                        }}
-                                        tabIndex={
-                                          open && canToggleCompletion ? 0 : -1
-                                        }
-                                        className="peer sr-only"
-                                      />
-                                      <label
-                                        htmlFor={checkboxId}
-                                        aria-label={
-                                          canToggleCompletion
-                                            ? done
-                                              ? `Mark ${descendant.sourceType.toLowerCase()} incomplete`
-                                              : `Mark ${descendant.sourceType.toLowerCase()} complete`
-                                            : `${descendant.sourceType.toLowerCase()} completion is unavailable`
-                                        }
-                                        className={clsx(
-                                          "relative flex h-4 w-4 shrink-0 items-center justify-center rounded-[0.32rem] border transition peer-focus-visible:ring-2 peer-focus-visible:ring-white/35 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-zinc-950",
-                                          done
-                                            ? "shimmer-border-complete focus-pomo-start-glint isolate z-0 overflow-hidden border-green-900/45 bg-[linear-gradient(155deg,rgba(34,197,94,0.94)_0%,rgba(22,163,74,0.97)_48%,rgba(21,128,61,0.98)_100%)] text-white ring-1 ring-green-900/45"
-                                            : "border-white/16 bg-black/24 text-transparent",
-                                          canToggleCompletion
-                                            ? "cursor-pointer"
-                                            : "cursor-default opacity-55",
-                                        )}
-                                      >
-                                        <span
-                                          className={clsx(
-                                            "h-2 w-1.5 rotate-45 border-b-2 border-r-2 border-current transition-opacity",
-                                            done ? "opacity-100" : "opacity-0",
-                                          )}
-                                        />
-                                      </label>
-                                    </span>
-                                    <span
-                                      className="flex h-4 w-4 shrink-0 items-center justify-center text-[0.72rem] text-white/56"
-                                      aria-hidden="true"
-                                    >
-                                      {resolvePinnedSourceIcon(descendant)}
-                                    </span>
-                                    <span
-                                      className={clsx(
-                                        "min-w-0 flex-1 truncate text-[0.74rem]",
-                                        done
-                                          ? "text-white/35 line-through"
-                                          : "text-white/68",
-                                      )}
-                                    >
-                                      {descendant.title}
-                                    </span>
-                                    {hasProjectTasks ? (
-                                      <button
-                                        type="button"
-                                        aria-label={`${
-                                          expandedPinnedProjectIds.has(descendant.id)
-                                            ? "Collapse"
-                                            : "Expand"
-                                        } tasks for ${descendant.title}`}
-                                        aria-expanded={expandedPinnedProjectIds.has(
-                                          descendant.id,
-                                        )}
-                                        onClick={(event) => {
-                                          event.stopPropagation();
-                                          togglePinnedProjectExpanded(descendant.id);
-                                        }}
-                                        tabIndex={open ? 0 : -1}
-                                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/40 outline-none transition hover:bg-white/[0.06] hover:text-white/75 focus-visible:ring-2 focus-visible:ring-white/30"
-                                      >
-                                        <ChevronDown
-                                          className={clsx(
-                                            "h-3.5 w-3.5 transition-transform",
-                                            expandedPinnedProjectIds.has(descendant.id) &&
-                                              "rotate-180",
-                                          )}
-                                          strokeWidth={1.8}
-                                          aria-hidden="true"
-                                        />
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                );
-                              })
-                            ) : (
-                              <div className="py-1.5 pl-11 text-[0.68rem] text-white/34">
-                                No linked items.
-                              </div>
-                            )}
+                            {renderGoalChildren(goal, goalCompleted)}
                           </div>
                         ) : null}
                       </div>
@@ -7852,7 +7964,10 @@ export function MyListSheet({
                                     const completedAt =
                                       pinnedSourceCompletions[completionKey] ??
                                       null;
-                                    const done = Boolean(completedAt);
+                                    const linkedTask = isLinkedTask(row);
+                                    const done = linkedTask
+                                      ? isMyListTaskComplete(row)
+                                      : Boolean(completedAt);
                                     const checkboxId = `my-list-pinned-${row.sourceType.toLowerCase()}-${row.id}`;
                                     const priorityId =
                                       row.priorityId ??
@@ -7879,7 +7994,10 @@ export function MyListSheet({
                                       resolvePinnedSourceIcon(row);
                                     const isGoalRow = row.sourceType === "GOAL";
 
+                                    const projectKey = `PROJECT:${row.id}`;
+                                    const hasTasks = row.sourceType === "PROJECT" && Boolean(row.tasks?.length);
                                     return (
+                                      <>
                                       <div
                                         data-creator-xp-source="my-list-todo"
                                         data-creator-xp-kind="todo"
@@ -7929,7 +8047,12 @@ export function MyListSheet({
                                             id={checkboxId}
                                             type="checkbox"
                                             checked={done}
+                                            disabled={linkedTask && pendingTaskIds.has(row.id)}
                                             onChange={(event) => {
+                                              if (linkedTask) {
+                                                toggleLinkedTask(row, event.currentTarget);
+                                                return;
+                                              }
                                               const nextCompletedAt = event
                                                 .target.checked
                                                 ? new Date().toISOString()
@@ -7948,6 +8071,7 @@ export function MyListSheet({
                                               );
                                               if (nextCompletedAt) {
                                                 keepTodoInSession(visibleRow);
+                                                keepPinnedInSession(row);
                                               }
                                               void Promise.resolve(
                                                 onTogglePinnedSourceCompletion?.(
@@ -8029,6 +8153,7 @@ export function MyListSheet({
                                         >
                                           {title}
                                         </span>
+                                        {hasTasks && renderProjectToggle(row, projectKey)}
                                         <div
                                           className={clsx(
                                             "-mr-1 ml-auto flex shrink-0 items-center justify-end gap-0 transition-opacity duration-150 group-hover/todo-row:pointer-events-auto group-hover/todo-row:w-auto group-hover/todo-row:overflow-visible group-hover/todo-row:opacity-100 group-focus-within/todo-row:pointer-events-auto group-focus-within/todo-row:w-auto group-focus-within/todo-row:overflow-visible group-focus-within/todo-row:opacity-100",
@@ -8155,6 +8280,14 @@ export function MyListSheet({
                                           )}
                                         </div>
                                       </div>
+                                      {hasTasks && expandedPinnedProjectIds.has(projectKey) &&
+                                        renderChildren(
+                                          projectKey,
+                                          row.tasks ?? [],
+                                          done || isMyListProjectComplete(row),
+                                          { kind: "standaloneProject" },
+                                        )}
+                                      </>
                                     );
                                   }
 
@@ -8677,7 +8810,7 @@ export function MyListSheet({
                                     );
                                   }}
                                   tabIndex={open ? 0 : -1}
-                                  className="mx-auto block px-3 py-1 text-center text-xs font-medium text-white/38 outline-none transition hover:text-white/58 focus-visible:ring-2 focus-visible:ring-white/30"
+                                  className={COMPLETED_TOGGLE_CLASS}
                                 >
                                   {areCompletedTodosVisible
                                     ? "Hide completed"
@@ -8865,7 +8998,7 @@ function resolvePinnedSourceIcon(row: MyListPinnedSourceRow) {
     return "✦";
   }
 
-  const explicitIcon = row.icon?.trim();
+  const explicitIcon = row.icon?.trim() || row.skillIcon?.trim() || row.monumentIcon?.trim();
   if (explicitIcon) return explicitIcon;
 
   return "•";

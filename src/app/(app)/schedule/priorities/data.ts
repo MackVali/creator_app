@@ -5,6 +5,7 @@ import type { PriorityEditorClientProps } from "./PriorityEditorClient";
 import {
   normalizeHabitBucket,
   compareRankValues,
+  compareProjectTasks,
   sortHabitRoadmapItems,
   normalizeCampaignPriority,
   normalizePriority,
@@ -538,14 +539,6 @@ function sortGoalProjects(projects: NonNullable<GoalRow["projects"]>) {
   });
 }
 
-function sortProjectTasks(tasks: NonNullable<GoalProjectRow["tasks"]>) {
-  return [...tasks].sort((a, b) => {
-    const createdDelta = compareText(a.created_at, b.created_at);
-    if (createdDelta !== 0) return createdDelta;
-    return compareText(a.id, b.id);
-  });
-}
-
 function firstRelatedRow<T>(value?: T | T[] | null): T | null {
   if (Array.isArray(value)) {
     return value[0] ?? null;
@@ -594,7 +587,7 @@ function normalizeGoal(
             )
           )
           .filter((skill): skill is RoadmapFilterOptionData => Boolean(skill));
-        const tasks = sortProjectTasks(project.tasks ?? [])
+        const tasks = [...(project.tasks ?? [])].sort(compareProjectTasks)
           .filter((task) => task.id)
           .map((task) => {
             const skill = getSkillFilterData(

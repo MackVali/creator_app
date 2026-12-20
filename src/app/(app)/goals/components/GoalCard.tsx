@@ -34,6 +34,7 @@ import {
   GOAL_LIBRARY_ROW_CLASS,
 } from "@/components/ui/detail-row-styles";
 import { normalizeGoalStatus } from "@/lib/goals/status";
+import { GoalReveal } from "./GoalReveal";
 import { GoalWorkspace } from "./GoalWorkspace";
 import {
   DropdownMenu,
@@ -852,6 +853,39 @@ function GoalCardImpl({
     : "";
   const isOpenWorkspacePresentation = open && !isDrawerCompactDefault;
 
+  // When switching down the list, only compensate for layout lost above
+  // the tapped row. Measuring in scroll coordinates preserves manual scrolling.
+  const headerAnchor = useRef<{
+    button: HTMLButtonElement;
+    scroller: HTMLElement;
+    top: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const anchor = headerAnchor.current;
+    headerAnchor.current = null;
+    if (!open || !anchor) return;
+
+    const { button, scroller } = anchor;
+    let frame = 0;
+    let previousTop = anchor.top;
+    let remainder = 0;
+    const followHeader = () => {
+      const top = button.getBoundingClientRect().top + scroller.scrollTop;
+      const delta = top - previousTop + remainder;
+      if (delta) {
+        const target = Math.max(0, scroller.scrollTop + delta);
+        scroller.scrollTop = target;
+        remainder = target - scroller.scrollTop;
+      }
+      previousTop = top;
+      if (button.nextElementSibling?.getAnimations?.().length) {
+        frame = requestAnimationFrame(followHeader);
+      }
+    };
+    followHeader();
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
   if (variant === "library-list") {
     const progress = Math.round(clamp(Number(goal.progress) || 0, 0, 100));
     const isListCompleted = normalizedStatus === "COMPLETED";
@@ -879,7 +913,18 @@ function GoalCardImpl({
         <div className={listContainerClass} data-variant="library-list">
           <motion.button
             type="button"
-            onClick={handleShellClick}
+            onClick={(event) => {
+              const button = event.currentTarget;
+              const scroller = button.closest<HTMLElement>("[data-area-detail-scroll]");
+              if (!open && scroller && !goalLongPressTriggeredRef.current) {
+                headerAnchor.current = {
+                  button,
+                  scroller,
+                  top: button.getBoundingClientRect().top + scroller.scrollTop,
+                };
+              }
+              handleShellClick();
+            }}
             aria-expanded={onCardClick ? undefined : open}
             aria-controls={onCardClick ? undefined : `goal-${goal.id}`}
             onPointerDown={handleShellPointerDown}
@@ -1011,37 +1056,24 @@ function GoalCardImpl({
             </div>
           </motion.button>
 
-          <AnimatePresence initial={false}>
-            {open ? (
-              <motion.div
-                id={`goal-${goal.id}`}
-                key={`goal-library-list-workspace-${goal.id}`}
-                className="overflow-hidden border-t border-white/[0.06] bg-black/[0.12]"
-                initial="hidden"
-                animate="visible"
-                exit="exit"
-                variants={detailRevealVariant}
-              >
-                <motion.div
-                  className="px-3 pb-3 pt-2 sm:px-4 sm:pb-4"
-                  variants={detailContentVariant}
-                >
-                  <GoalWorkspace
-                    goal={goal}
-                    loading={loading}
-                    alwaysShowNotes={projectDropdownMode !== "tasks-only"}
-                    onProjectLongPress={handleProjectLongPress}
-                    onProjectUpdated={onProjectUpdated}
-                    projectDropdownMode={projectDropdownMode}
-                    onAddProject={handleAddProject}
-                    addingProject={addingProject}
-                    onTaskEditOpen={onTaskEditOpen}
-                    onTaskToggleCompletion={onTaskToggleCompletion}
-                  />
-                </motion.div>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
+          <GoalReveal open={open} empty={projectCount === 0}>
+            <div className="overflow-hidden border-t border-white/[0.06] bg-black/[0.12]">
+              <div className="px-3 pb-3 pt-2 sm:px-4 sm:pb-4">
+                <GoalWorkspace
+                  goal={goal}
+                  loading={loading}
+                  alwaysShowNotes={projectDropdownMode !== "tasks-only"}
+                  onProjectLongPress={handleProjectLongPress}
+                  onProjectUpdated={onProjectUpdated}
+                  projectDropdownMode={projectDropdownMode}
+                  onAddProject={handleAddProject}
+                  addingProject={addingProject}
+                  onTaskEditOpen={onTaskEditOpen}
+                  onTaskToggleCompletion={onTaskToggleCompletion}
+                />
+              </div>
+            </div>
+          </GoalReveal>
         </div>
 
         {!onProjectEditOpen ? (
