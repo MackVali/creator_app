@@ -46,6 +46,7 @@ import {
   type TaskLite,
   type ProjectLite,
 } from "@/lib/scheduler/weight";
+import { resolveProjectEmoji } from "@/lib/projects/projectEmoji";
 import { getSkillsForUser } from "@/lib/queries/skills";
 import {
   ensureAreaGoalsInTrueRoadmap,
@@ -637,6 +638,38 @@ const GOAL_GRID_CLASS =
   "-mx-3 grid grid-cols-3 gap-2.5 px-3 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
 const GOAL_GRID_MIN_HEIGHT_CLASS = "min-h-[112px] sm:min-h-[260px]";
 const GOAL_PANEL_CONTENT_CLASS = "px-0 py-0.5 sm:px-1.5 sm:py-1.5";
+// Only the selected slide sizes the track. The other slide remains visible
+// inside the viewport during swipes without contributing its intrinsic height.
+function GoalPanelTrack({
+  index,
+  dragOffset = 0,
+  transitionEnabled = true,
+  children,
+}: {
+  index: number;
+  dragOffset?: number;
+  transitionEnabled?: boolean;
+  children: [ReactNode, ReactNode];
+}) {
+  return (
+    <div className="relative w-full overflow-hidden">
+      <div
+        className="flex w-[200%] items-start transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+        style={{
+          transform: `translate3d(calc(${-index * 50}% + ${dragOffset}px), 0, 0)`,
+          transitionDuration: !transitionEnabled || dragOffset ? "0ms" : undefined,
+        }}
+      >
+        {children.map((child, slide) => (
+          <div key={slide} className={cn("w-1/2 shrink-0", slide !== index && "h-0")}>
+            {child}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const GOAL_REVEAL_CLASS = "monument-goal-reveal";
 const RECENTLY_COMPLETED_GOAL_HOLD_MS = 1100;
 
@@ -2540,7 +2573,7 @@ export function MonumentGoalsList({
   const [isSavingMonumentPriorityOrder, setIsSavingMonumentPriorityOrder] =
     useState(false);
   const monumentPriorityRoadmapSensors = usePriorityRoadmapSensors();
-  const [circleHabitRoadmapItems, setCircleHabitRoadmapItems] = useState<
+  const [, setCircleHabitRoadmapItems] = useState<
     RoadmapHabitItem[]
   >([]);
   const [circleHabitRoadmapError, setCircleHabitRoadmapError] = useState<
@@ -2577,30 +2610,16 @@ export function MonumentGoalsList({
     );
   const [goalLibraryView, setGoalLibraryView] =
     useState<GoalLibraryView>("list");
-  const [goalPanelHeight, setGoalPanelHeight] = useState<number | null>(null);
   const [goalPanelDragOffset, setGoalPanelDragOffset] = useState(0);
-  const [goalPanelViewportWidth, setGoalPanelViewportWidth] = useState(0);
   const [goalPanelTransitionEnabled, setGoalPanelTransitionEnabled] =
     useState(false);
   const [recentlyCompletedGoalIds, setRecentlyCompletedGoalIds] = useState<
     Set<string>
   >(() => new Set());
-  const [goalsRoadmapViewportWidth, setGoalsRoadmapViewportWidth] = useState(0);
-  const [goalsRoadmapViewHeight, setGoalsRoadmapViewHeight] = useState<
-    number | null
-  >(null);
   const deferredGoalCloseFrameRef = useRef<number | null>(null);
   const recentlyCompletedGoalTimersRef = useRef<Map<string, number>>(
     new Map()
   );
-  const goalsRoadmapViewportRef = useRef<HTMLDivElement | null>(null);
-  const goalsViewPanelRef = useRef<HTMLDivElement | null>(null);
-  const roadmapViewPanelRef = useRef<HTMLDivElement | null>(null);
-  const goalPanelViewportRef = useRef<HTMLDivElement | null>(null);
-  const goalPanelPagerRef = useRef<HTMLDivElement | null>(null);
-  const activeGoalPanelRef = useRef<HTMLDivElement | null>(null);
-  const completedGoalPanelRef = useRef<HTMLDivElement | null>(null);
-  const loadingGoalPanelRef = useRef<HTMLDivElement | null>(null);
   const readyGoalsToastSignatureRef = useRef<string | null>(null);
   const hydratedGoalIdsRef = useRef<Set<string>>(new Set());
   const loadedGoalsSourceKeyRef = useRef<string | null>(null);
@@ -2630,18 +2649,6 @@ export function MonumentGoalsList({
   } | null>(null);
   const activeGoalPanelIndex = activeGoalPanel === "completed" ? 1 : 0;
   const goalsRoadmapViewIndex = monumentView === "roadmap" ? 1 : 0;
-  const goalsRoadmapTrackTransform =
-    goalsRoadmapViewportWidth > 0
-      ? -goalsRoadmapViewIndex * goalsRoadmapViewportWidth
-      : 0;
-  const goalPanelBaseTransform =
-    goalPanelViewportWidth > 0
-      ? -activeGoalPanelIndex * goalPanelViewportWidth
-      : 0;
-  const goalPanelTrackTransform = Math.max(
-    -goalPanelViewportWidth,
-    Math.min(0, goalPanelBaseTransform + goalPanelDragOffset)
-  );
   const isAreaOrMonumentGoalLibrary =
     resolvedSourceType === "area" ||
     resolvedSourceType === "monument" ||
@@ -2713,98 +2720,10 @@ export function MonumentGoalsList({
     setStatusIsland,
   ]);
 
-  const getGoalPanelElement = useCallback((panel: GoalPanel) => {
-    return panel === "completed"
-      ? completedGoalPanelRef.current
-      : activeGoalPanelRef.current;
-  }, []);
-
-  const getGoalPanelHeight = useCallback(
-    (panel: GoalPanel) => {
-      const panelElement = getGoalPanelElement(panel);
-      return panelElement ? Math.ceil(panelElement.scrollHeight) : null;
-    },
-    [getGoalPanelElement]
-  );
-
-  const getLoadingGoalPanelHeight = useCallback(() => {
-    const panelElement = loadingGoalPanelRef.current;
-    return panelElement ? Math.ceil(panelElement.scrollHeight) : null;
-  }, []);
-
-  const getGoalsRoadmapPanelHeight = useCallback(
-    (view: "goals" | "roadmap") => {
-      const panelElement =
-        view === "roadmap"
-          ? roadmapViewPanelRef.current
-          : goalsViewPanelRef.current;
-
-      if (!panelElement) {
-        return null;
-      }
-
-      if (view === "goals" && isGoalLibraryListView) {
-        const pagerElement = goalPanelPagerRef.current;
-
-        if (pagerElement) {
-          const panelRect = panelElement.getBoundingClientRect();
-          const pagerRect = pagerElement.getBoundingClientRect();
-
-          return Math.ceil(pagerRect.bottom - panelRect.top);
-        }
-      }
-
-      return Math.ceil(panelElement.getBoundingClientRect().height);
-    },
-    [isGoalLibraryListView]
-  );
-
-  const measureSelectedGoalsRoadmapPanel = useCallback(() => {
-    const nextHeight = getGoalsRoadmapPanelHeight(monumentView);
-    if (!nextHeight) return;
-
-    setGoalsRoadmapViewHeight((currentHeight) =>
-      currentHeight === nextHeight ? currentHeight : nextHeight
-    );
-  }, [getGoalsRoadmapPanelHeight, monumentView]);
-
   useLayoutEffect(() => {
-    const nextHeight = getGoalPanelHeight(goalSection);
-    if (nextHeight) {
-      setGoalPanelHeight(nextHeight);
-    }
     setGoalPanelDragOffset(0);
     setActiveGoalPanel(goalSection);
-  }, [getGoalPanelHeight, goalSection]);
-
-  useLayoutEffect(() => {
-    const viewportElement = goalPanelViewportRef.current;
-    if (!viewportElement) return;
-
-    const measureViewportWidth = () => {
-      setGoalPanelViewportWidth(viewportElement.clientWidth);
-    };
-
-    measureViewportWidth();
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(measureViewportWidth);
-    resizeObserver?.observe(viewportElement);
-
-    if (typeof window === "undefined") {
-      return () => {
-        resizeObserver?.disconnect();
-      };
-    }
-
-    window.addEventListener("resize", measureViewportWidth);
-    return () => {
-      resizeObserver?.disconnect();
-      window.removeEventListener("resize", measureViewportWidth);
-    };
-  }, [loading, monumentView]);
+  }, [goalSection]);
 
   useLayoutEffect(() => {
     setGoalPanelDragOffset(0);
@@ -2828,50 +2747,17 @@ export function MonumentGoalsList({
     };
   }, [goalsGridLoading, goalsSourceKey]);
 
-  useLayoutEffect(() => {
-    const viewportElement = goalsRoadmapViewportRef.current;
-    if (!viewportElement) return;
-
-    const measureViewportWidth = () => {
-      setGoalsRoadmapViewportWidth(viewportElement.clientWidth);
-    };
-
-    measureViewportWidth();
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(measureViewportWidth);
-    resizeObserver?.observe(viewportElement);
-
-    if (typeof window === "undefined") {
-      return () => {
-        resizeObserver?.disconnect();
-      };
-    }
-
-    window.addEventListener("resize", measureViewportWidth);
-    return () => {
-      resizeObserver?.disconnect();
-      window.removeEventListener("resize", measureViewportWidth);
-    };
-  }, []);
-
   const handleGoalPanelChange = useCallback(
     (panel: GoalPanel) => {
       if (panel === activeGoalPanel) {
         return;
       }
       void hapticSnap();
-      const nextHeight = getGoalPanelHeight(panel);
-      if (nextHeight) {
-        setGoalPanelHeight(nextHeight);
-      }
       setGoalPanelDragOffset(0);
       setActiveGoalPanel(panel);
       onGoalSectionChange?.(panel);
     },
-    [activeGoalPanel, getGoalPanelHeight, onGoalSectionChange]
+    [activeGoalPanel, onGoalSectionChange]
   );
 
   const handleGoalCardDensityToggle = useCallback(() => {
@@ -2929,143 +2815,6 @@ export function MonumentGoalsList({
     handleGoalCardDensityToggle,
     isAreaOrMonumentGoalLibrary,
     isSmallGoalCardDensity,
-  ]);
-
-  const measureActiveGoalPanel = useCallback(() => {
-    const nextHeight = goalsGridLoading
-      ? getLoadingGoalPanelHeight()
-      : getGoalPanelHeight(activeGoalPanel);
-    if (!nextHeight) return;
-
-    setGoalPanelHeight((currentHeight) =>
-      currentHeight === nextHeight ? currentHeight : nextHeight
-    );
-  }, [
-    activeGoalPanel,
-    getGoalPanelHeight,
-    getLoadingGoalPanelHeight,
-    goalsGridLoading,
-  ]);
-
-  useLayoutEffect(() => {
-    if (monumentView !== "goals") {
-      return;
-    }
-
-    measureActiveGoalPanel();
-  }, [
-    activeGoalPanel,
-    goalCardDensity,
-    goalLibraryView,
-    goalCampaignCards,
-    goals,
-    goalsGridLoading,
-    measureActiveGoalPanel,
-    monumentRoadmapsWithItems,
-    monumentPriorityRoadmapItems,
-    circleHabitRoadmapItems,
-    monumentView,
-    openGoalId,
-    roadmapOpenGoal,
-    restoreCampaignDrawerId,
-    restoreCampaignGoalId,
-    restoreGoalDrawerId,
-    newCampaignGoalReveal,
-    newProjectReveal,
-    recentlyCompletedGoalIds,
-  ]);
-
-  useEffect(() => {
-    if (monumentView !== "goals") return;
-
-    const activePanel = goalsGridLoading
-      ? loadingGoalPanelRef.current
-      : activeGoalPanel === "completed"
-        ? completedGoalPanelRef.current
-        : activeGoalPanelRef.current;
-
-    if (!activePanel) return;
-
-    measureActiveGoalPanel();
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            measureActiveGoalPanel();
-          });
-    resizeObserver?.observe(activePanel);
-
-    if (typeof window === "undefined") {
-      return () => {
-        resizeObserver?.disconnect();
-      };
-    }
-
-    window.addEventListener("resize", measureActiveGoalPanel);
-    return () => {
-      resizeObserver?.disconnect();
-      window.removeEventListener("resize", measureActiveGoalPanel);
-    };
-  }, [activeGoalPanel, goalsGridLoading, measureActiveGoalPanel, monumentView]);
-
-  useLayoutEffect(() => {
-    measureSelectedGoalsRoadmapPanel();
-  }, [
-    activeGoalPanel,
-    goalPanelHeight,
-    goalCardDensity,
-    goalLibraryView,
-    goalCampaignCards,
-    goals,
-    goalsGridLoading,
-    loading,
-    measureSelectedGoalsRoadmapPanel,
-    monumentRoadmapsWithItems,
-    monumentPriorityRoadmapItems,
-    circleHabitRoadmapItems,
-    openGoalId,
-    roadmapOpenGoal,
-    goalsRoadmapViewportWidth,
-    recentlyCompletedGoalIds,
-  ]);
-
-  useEffect(() => {
-    const goalsPanel = goalsViewPanelRef.current;
-    const roadmapPanel = roadmapViewPanelRef.current;
-
-    measureSelectedGoalsRoadmapPanel();
-
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            measureSelectedGoalsRoadmapPanel();
-          });
-    if (goalsPanel) resizeObserver?.observe(goalsPanel);
-    if (roadmapPanel) resizeObserver?.observe(roadmapPanel);
-
-    if (typeof window === "undefined") {
-      return () => {
-        resizeObserver?.disconnect();
-      };
-    }
-
-    window.addEventListener("resize", measureSelectedGoalsRoadmapPanel);
-    return () => {
-      resizeObserver?.disconnect();
-      window.removeEventListener("resize", measureSelectedGoalsRoadmapPanel);
-    };
-  }, [
-    activeGoalPanel,
-    goalPanelHeight,
-    goalCardDensity,
-    goalLibraryView,
-    goalsGridLoading,
-    loading,
-    measureSelectedGoalsRoadmapPanel,
-    circleHabitRoadmapItems,
-    monumentView,
   ]);
 
   const handleGoalPanelPointerDown = useCallback(
@@ -3508,15 +3257,12 @@ export function MonumentGoalsList({
         const normalizedTaskSkillIds = normalizedTasks
           .map((task) => task.skillId)
           .filter((value): value is string => Boolean(value));
-        const projectEmoji =
-          projectSkillIds
-            .map(resolveSkillEmoji)
-            .find((emoji): emoji is string => Boolean(emoji)) ??
-          normalizedTaskSkillIds
-            .map(resolveSkillEmoji)
-            .find((emoji): emoji is string => Boolean(emoji)) ??
-          monumentEmoji ??
-          null;
+        const projectEmoji = resolveProjectEmoji(
+          projectSkillIds,
+          normalizedTaskSkillIds,
+          skillIconLookup,
+          monumentEmoji
+        );
 
         const tasksWithDisplayIcons = normalizedTasks.map((task) => ({
           ...task,
@@ -5347,10 +5093,16 @@ export function MonumentGoalsList({
         current?.id === goalId ? applyTaskCompletion(current) : current
       );
 
+      // Tasks checked in My List also carry a PERFECT stage. Undo both
+      // fields together so the next hydration cannot restore the checkmark.
+      const resetStage = !nextCompletedAt && task?.stage === "PERFECT";
       try {
         const { error } = await supabase
           .from("tasks")
-          .update({ completed_at: nextCompletedAt })
+          .update({
+            completed_at: nextCompletedAt,
+            ...(resetStage ? { stage: "PRODUCE" } : {}),
+          })
           .eq("id", taskId);
 
         if (error) {
@@ -5387,7 +5139,10 @@ export function MonumentGoalsList({
             if (!didReverseXp) {
               const { error: rollbackError } = await supabase
                 .from("tasks")
-                .update({ completed_at: currentCompletedAt })
+                .update({
+                  completed_at: currentCompletedAt,
+                  ...(resetStage ? { stage: "PERFECT" } : {}),
+                })
                 .eq("id", taskId);
               if (rollbackError) {
                 console.error("Failed to rollback campaign drawer task undo", rollbackError);
@@ -5397,6 +5152,12 @@ export function MonumentGoalsList({
           }
         }
 
+        window.dispatchEvent(new CustomEvent("creator:entity-saved", {
+          detail: {
+            entityType: "TASK", entityId: taskId, action: "updated",
+            goalId, projectId,
+          },
+        }));
         void refreshGoalStatus(goalId);
         return true;
       } catch (err) {
@@ -5583,48 +5344,18 @@ export function MonumentGoalsList({
       goalsContent: ReactNode,
       roadmapContent: ReactNode
     ) => (
-      <div
-        ref={goalsRoadmapViewportRef}
-        className="relative w-full overflow-hidden transition-[height] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-        style={
-          goalsRoadmapViewHeight
-            ? { height: goalsRoadmapViewHeight }
-            : undefined
-        }
-      >
-        <div className="absolute inset-0">
-          <div
-            className="flex w-[200%] transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-            style={{
-              transform:
-                goalsRoadmapViewportWidth > 0
-                  ? `translate3d(${goalsRoadmapTrackTransform}px, 0, 0)`
-                  : `translate3d(${-goalsRoadmapViewIndex * 50}%, 0, 0)`,
-            }}
-          >
-            <div className="w-1/2 shrink-0 overflow-hidden">
-              <div
-                ref={goalsViewPanelRef}
-                className={cn(
-                  isGoalLibraryListView
-                    ? "px-0 py-0"
-                    : "px-1 py-1 sm:px-1.5 sm:py-1.5"
-                )}
-              >
-                {goalsContent}
-              </div>
-            </div>
-            <div className="w-1/2 shrink-0 overflow-hidden">
-              <div
-                ref={roadmapViewPanelRef}
-                className="px-1 pt-1 pb-0 sm:px-1.5 sm:pt-1.5 sm:pb-0"
-              >
-                {roadmapContent}
-              </div>
-            </div>
-          </div>
+      <GoalPanelTrack index={goalsRoadmapViewIndex}>
+        <div
+          className={
+            isGoalLibraryListView ? "px-0 py-0" : "px-1 py-1 sm:px-1.5 sm:py-1.5"
+          }
+        >
+          {goalsContent}
         </div>
-      </div>
+        <div className="px-1 pt-1 pb-0 sm:px-1.5 sm:pt-1.5 sm:pb-0">
+          {roadmapContent}
+        </div>
+      </GoalPanelTrack>
     );
 
     if (activeViewLoading) {
@@ -5675,23 +5406,14 @@ export function MonumentGoalsList({
             </div>
           </div>
           <div
-            className={cn(
-              "relative w-full overflow-hidden touch-pan-y",
-              goalPanelTransitionEnabled
-                ? "transition-[height] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-                : "transition-none"
-            )}
-            style={goalPanelHeight ? { height: goalPanelHeight } : undefined}
+            className="relative w-full overflow-hidden touch-pan-y"
             onPointerDown={handleGoalPanelPointerDown}
             onPointerMove={handleGoalPanelPointerMove}
             onPointerUp={handleGoalPanelPointerEnd}
             onWheel={handleGoalPanelWheel}
             onPointerCancel={handleGoalPanelPointerCancel}
           >
-            <div
-              ref={loadingGoalPanelRef}
-              className={goalPanelContentClass}
-            >
+            <div className={goalPanelContentClass}>
               <div
                 className={`${goalGridClass} ${GOAL_GRID_MIN_HEIGHT_CLASS}`}
               >
@@ -6481,9 +6203,7 @@ export function MonumentGoalsList({
       <section
         className={cn(
           GOAL_REVEAL_CLASS,
-          isGoalLibraryListView
-            ? "space-y-2 pb-[calc(7.75rem+env(safe-area-inset-bottom,0px))] sm:pb-0"
-            : "space-y-3"
+          isGoalLibraryListView ? "space-y-2" : "space-y-3"
         )}
       >
         <div className={cn(
@@ -6531,13 +6251,7 @@ export function MonumentGoalsList({
           </div>
         </div>
         <div
-          className={cn(
-              "relative w-full overflow-hidden touch-pan-y",
-              goalPanelTransitionEnabled
-                ? "transition-[height] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-                : "transition-none"
-            )}
-          style={goalPanelHeight ? { height: goalPanelHeight } : undefined}
+          className="relative w-full overflow-hidden touch-pan-y"
           onPointerDown={handleGoalPanelPointerDown}
           onPointerMove={handleGoalPanelPointerMove}
           onPointerUp={handleGoalPanelPointerEnd}
@@ -6548,41 +6262,16 @@ export function MonumentGoalsList({
           onWheel={handleGoalPanelWheel}
           onPointerCancel={handleGoalPanelPointerCancel}
         >
-          <div
-            ref={goalPanelViewportRef}
-            className="absolute inset-0"
+          <GoalPanelTrack
+            index={activeGoalPanelIndex}
+            dragOffset={goalPanelDragOffset}
+            transitionEnabled={goalPanelTransitionEnabled}
           >
-            <div
-              className="flex h-full w-[200%] transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-              style={{
-                transform: `translate3d(${goalPanelTrackTransform}px, 0, 0)`,
-                transitionDuration:
-                  !goalPanelTransitionEnabled || goalPanelDragOffset
-                    ? "0ms"
-                    : undefined,
-              }}
-            >
-              <div className="h-full w-1/2 shrink-0 overflow-hidden">
-                <div
-                  ref={activeGoalPanelRef}
-                  className={goalPanelContentClass}
-                >
-                  {renderGoalsPanel("active")}
-                </div>
-              </div>
-              <div className="h-full w-1/2 shrink-0 overflow-hidden">
-                <div
-                  ref={completedGoalPanelRef}
-                  className={goalPanelContentClass}
-                >
-                  {renderGoalsPanel("completed")}
-                </div>
-              </div>
-            </div>
-          </div>
+            <div className={goalPanelContentClass}>{renderGoalsPanel("active")}</div>
+            <div className={goalPanelContentClass}>{renderGoalsPanel("completed")}</div>
+          </GoalPanelTrack>
         </div>
         <div
-          ref={goalPanelPagerRef}
           className="flex items-center justify-center gap-1.5"
         >
           {(["active", "completed"] as const).map((panel) => {
@@ -6615,9 +6304,6 @@ export function MonumentGoalsList({
     activeViewLoading,
     goals,
     goalCampaignCards,
-    goalsRoadmapViewHeight,
-    goalsRoadmapViewportWidth,
-    goalsRoadmapTrackTransform,
     goalsRoadmapViewIndex,
     featuredGoalId,
     roadmapEmptyState,
@@ -6637,7 +6323,6 @@ export function MonumentGoalsList({
     activeGoalPanel,
     goalGridClass,
     goalPanelContentClass,
-    goalPanelHeight,
     isAreaOrMonumentGoalLibrary,
     isGoalLibraryListView,
     isSmallGoalCardDensity,
@@ -6676,7 +6361,7 @@ export function MonumentGoalsList({
     resetGoalPanelTouch,
     handleGoalPanelWheel,
     goalPanelDragOffset,
-    goalPanelTrackTransform,
+    activeGoalPanelIndex,
     goalPanelTransitionEnabled,
     ownerLabel,
     decorate,

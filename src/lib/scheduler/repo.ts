@@ -52,7 +52,7 @@ const USE_DAY_TYPES_FLAG = process.env.SCHEDULER_USE_DAY_TYPES === "true";
 const WINDOWS_DEBUG_LOGGING = process.env.SCHEDULER_DEBUG_WINDOWS === "true";
 
 export async function fetchPriorityEnergyLookups(
-  client: Client
+  client: Client = ensureClient()
 ): Promise<PriorityEnergyLookups> {
   const now = Date.now();
   if (lookupCache && lookupCache.expiresAt > now) {
@@ -133,7 +133,7 @@ function resolveEnergyLabel(
   return "NO";
 }
 
-function resolvePriorityLabel(
+export function resolvePriorityLabel(
   value: string | number | null | undefined,
   lookup: Record<string, string>
 ): PriorityCode {
@@ -282,6 +282,7 @@ type WindowRecord = {
 };
 
 type TaskRecord = {
+  created_at?: string | null;
   id: string;
   name?: string | null;
   priority?: string | number | null;
@@ -570,6 +571,7 @@ export async function fetchReadyTasks(client?: Client): Promise<TaskLite[]> {
   const columns = [
     "id",
     "name",
+    "created_at",
     "priority",
     "stage",
     "duration_min",
@@ -599,6 +601,7 @@ export async function fetchReadyTasks(client?: Client): Promise<TaskLite[]> {
 
     return {
       id: record.id,
+      created_at: record.created_at,
       name: record.name ?? "",
       priority: normalizePriorityValue(priorityName),
       stage: normalizeStageValue(record.stage, "PREPARE"),

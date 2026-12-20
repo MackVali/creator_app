@@ -2441,11 +2441,9 @@ export function MonumentRelatedHabits({
                           const habitPillLabel = isHabitCompletedToday
                             ? "COMPLETE"
                             : habit.dueLabel;
-                          const habitStateBorderClass = null;
 
                           const habitCard = (
                             <div
-                              key={`${page.id}-habit-${habit.id}`}
                               className={clsx(
                                 // Use the GoalCard library-list shell. Keeping
                                 // `goal-card` here added its 3px border and ::before
@@ -2456,8 +2454,7 @@ export function MonumentRelatedHabits({
                                   : "cursor-pointer",
                                 pressedRelatedHabitId === habit.id
                                   ? "scale-[0.985] translate-y-px brightness-95"
-                                  : null,
-                                habitStateBorderClass
+                                  : null
                               )}
                               role="button"
                               tabIndex={isHabitPending ? -1 : 0}
@@ -2597,27 +2594,30 @@ export function MonumentRelatedHabits({
                             </div>
                           );
 
-                          if (!isPendingCompletedMove) {
-                            return habitCard;
-                          }
-
+                          // Keep the row mounted so its border never transitions
+                          // from the animation wrapper's default border color.
                           return (
                             <div
                               key={`${page.id}-habit-${habit.id}`}
-                              className={clsx(
-                                "grid transition-[grid-template-rows,opacity,transform] duration-[320ms] ease-[cubic-bezier(0.33,0,0.2,1)]",
-                                isCollapsingCompletedMove
-                                  ? "pointer-events-none grid-rows-[0fr] overflow-hidden translate-y-2 opacity-0"
-                                  : "grid-rows-[1fr] overflow-visible translate-y-0 opacity-100"
-                              )}
+                              className={
+                                isPendingCompletedMove
+                                  ? clsx(
+                                      "grid transition-[grid-template-rows,opacity,transform] duration-[320ms] ease-[cubic-bezier(0.33,0,0.2,1)]",
+                                      isCollapsingCompletedMove
+                                        ? "pointer-events-none grid-rows-[0fr] overflow-hidden translate-y-2 opacity-0"
+                                        : "grid-rows-[1fr] overflow-visible translate-y-0 opacity-100"
+                                    )
+                                  : "contents"
+                              }
                             >
                               <div
-                                className={clsx(
-                                  "min-h-0",
-                                  isCollapsingCompletedMove
-                                    ? "overflow-hidden"
-                                    : "overflow-visible"
-                                )}
+                                className={
+                                  !isPendingCompletedMove
+                                    ? "contents"
+                                    : isCollapsingCompletedMove
+                                      ? "min-h-0 overflow-hidden"
+                                      : "min-h-0 overflow-visible"
+                                }
                               >
                                 {habitCard}
                               </div>

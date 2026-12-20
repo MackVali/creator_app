@@ -715,8 +715,9 @@ function AreasGrid() {
           return (
             <div
               ref={detailOverlayScrollRef}
+              data-area-detail-scroll
               className={cn(
-                "fixed inset-x-0 z-40 overflow-x-hidden overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]",
+                "fixed inset-x-0 z-40 overflow-x-hidden overflow-y-auto overscroll-y-contain [overflow-anchor:none] [-webkit-overflow-scrolling:touch]",
                 isAreaCommandCenterDetail
                   ? "bg-black pb-0"
                   : "bg-black pb-0 sm:bg-transparent sm:pb-[calc(2rem+env(safe-area-inset-bottom,0px))]"

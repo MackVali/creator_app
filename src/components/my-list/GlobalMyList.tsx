@@ -6,6 +6,9 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/auth/AuthProvider";
 import {
   MyListSheet,
+  isMyListTaskComplete,
+  isMyListProjectComplete,
+  comparePinnedRows,
   type MyListMonumentRow,
   type MyListManualRow,
   type MyListPinnedGoalRow,
@@ -26,13 +29,15 @@ import { normalizeGoalStatus } from "@/lib/goals/status";
 import {
   deleteStandaloneMyListTask,
   fetchReadyTasks,
+  fetchPriorityEnergyLookups,
+  resolvePriorityLabel,
   updateMyListTaskCompletion,
   updateTaskSkill,
 } from "@/lib/scheduler/repo";
 import type { TaskLite } from "@/lib/scheduler/weight";
 import type { CatRow } from "@/lib/types/cat";
 import type { SkillRow } from "@/lib/types/skill";
-import { normalizePriority } from "@/app/(app)/schedule/priorities/utils";
+import { normalizePriority, parseGlobalRank } from "@/app/(app)/schedule/priorities/utils";
 import { dispatchCreatorXpRewardVisual } from "@/lib/effects/creatorXpRewardVisual";
 import {
   buildCreatorXpSurgePayload,
@@ -57,7 +62,8 @@ import {
   getMyListAreaSystemKey,
   getMyListMonumentSystemKey,
 } from "@/lib/my-list/myListListsStorage";
-import { isAreaId } from "@/config/areas";
+import { resolveProjectEmoji } from "@/lib/projects/projectEmoji";
+import { getAreaById, isAreaId } from "@/config/areas";
 
 type MyListXpAwardResult = {
   success?: boolean;
@@ -104,6 +110,7 @@ type MyListGoalXpAwardResponse = {
 };
 
 type MyListHierarchyGoalRow = {
+  area_id?: string | null;
   id: string;
   monument_id?: string | null;
   roadmap_id?: string | null;
@@ -115,6 +122,7 @@ type MyListHierarchyProjectRow = {
 };
 
 type MyListHierarchyRoadmapRow = {
+  area_id?: string | null;
   id: string;
   monument_id?: string | null;
 };
@@ -139,8 +147,10 @@ function readCleanId(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-function buildMyListTaskOccurrenceStem(taskId: string) {
-  return `my_list:task:${taskId}`;
+function buildMyListTaskOccurrenceStem(task: TaskLite) {
+  return task.project_id || task.goal_id
+    ? `task:${task.id}:complete`
+    : `my_list:task:${task.id}`;
 }
 
 function buildManualMyListTodoOccurrenceStem(itemId: string) {
@@ -149,21 +159,6 @@ function buildManualMyListTodoOccurrenceStem(itemId: string) {
 
 function isProjectCompletionStage(stage: string | null | undefined) {
   return stage?.toString().trim().toUpperCase() === "RELEASE";
-}
-
-function isMyListProjectComplete(project: MyListPinnedSourceRow) {
-  const normalizedStage = project.stage?.trim().toUpperCase();
-  return (
-    Boolean(project.completedAt) ||
-    normalizedStage === "RELEASE" ||
-    normalizedStage === "COMPLETE" ||
-    normalizedStage === "COMPLETED" ||
-    normalizedStage === "DONE"
-  );
-}
-
-function isMyListTaskComplete(task: MyListPinnedSourceRow) {
-  return Boolean(task.completedAt) || task.stage?.trim().toUpperCase() === "PERFECT";
 }
 
 function isMyListGoalComplete(goal: MyListPinnedGoalRow) {
@@ -203,8 +198,8 @@ function readRealProjectCompletedAt(project: {
     : null;
 }
 
-async function reverseMyListTaskXp(taskId: string) {
-  const occurrenceStem = buildMyListTaskOccurrenceStem(taskId);
+async function reverseMyListTaskXp(task: TaskLite) {
+  const occurrenceStem = buildMyListTaskOccurrenceStem(task);
   const response = await fetch("/api/xp/reverse", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -313,15 +308,15 @@ async function awardMyListTaskXp({
   completedAt,
 }: {
   task: TaskLite;
-  skillId: string;
+  skillId: string | null;
   monumentId: string | null;
   completedAt: string;
 }) {
-  const occurrenceStem = buildMyListTaskOccurrenceStem(task.id);
+  const occurrenceStem = buildMyListTaskOccurrenceStem(task);
   const body: Record<string, unknown> = {
     kind: "task",
     amount: MY_LIST_TASK_XP_AMOUNT,
-    skillIds: [skillId],
+    skillIds: skillId ? [skillId] : undefined,
     awardKeyBase: occurrenceStem,
     reversible: { occurrenceStem },
     source: "my-list",
@@ -469,8 +464,10 @@ export function GlobalMyList({
 
     const loadPinnedSourceRows = async (
       skillRows: SkillRow[],
+      taskRows: TaskLite[],
       pinnedItems: MyListPinnedSourceStorageItem[],
       hierarchy: {
+        goalAreaIconById: Map<string, string>;
         goalMonumentIdById: Map<string, string | null>;
         projectGoalIdById: Map<string, string | null>;
         monumentById: Map<string, MyListMonumentRow>;
@@ -508,12 +505,6 @@ export function GlobalMyList({
           },
         ])
       );
-      const orderByKey = new Map(
-        pinnedItems.map((item, index) => [
-          `${item.sourceType}:${item.sourceId}`,
-          item.sortOrder * 1000 + index,
-        ])
-      );
       const skillIconById = new Map(
         skillRows
           .map((skill) => [
@@ -527,26 +518,24 @@ export function GlobalMyList({
           )
       );
       const projectSelect =
-        "id, name, priority, energy, stage, goal_id, completed_at";
-      const taskSelect =
-        "id, name, priority, energy, stage, completed_at, goal_id, project_id, skill_id, skill:skills(icon, monument_id)";
+        "id, name, priority, global_rank, energy, stage, goal_id, completed_at";
       const habitSelect =
-        "id, name, energy, habit_type, goal_id, skill_id, skill:skills(icon, monument_id)";
+        "id, name, global_order, energy, habit_type, goal_id, skill_id, skill:skills(icon, monument_id)";
       const emptyResult = { data: [], error: null };
       const [
+        lookups,
         goalsResult,
         independentProjectsResult,
         goalProjectsResult,
-        independentTasksResult,
-        goalTasksResult,
         independentHabitsResult,
         goalHabitsResult,
       ] = await Promise.all([
+        fetchPriorityEnergyLookups(),
         pinnedIds.GOAL.length > 0
           ? supabase
               .from("goals")
               .select(
-                "id, name, emoji, priority, energy, status, active, monument_id, roadmap_id, monument:monuments(id, title, emoji)"
+                "id, name, emoji, priority, priority_code, priority_order, priority_rank, global_rank, energy, status, active, monument_id, roadmap_id, monument:monuments(id, title, emoji)"
               )
               .eq("user_id", user.id)
               .in("id", pinnedIds.GOAL)
@@ -562,20 +551,6 @@ export function GlobalMyList({
           ? supabase
               .from("projects")
               .select(projectSelect)
-              .eq("user_id", user.id)
-              .in("goal_id", pinnedIds.GOAL)
-          : Promise.resolve(emptyResult),
-        pinnedIds.TASK.length > 0
-          ? supabase
-              .from("tasks")
-              .select(taskSelect)
-              .eq("user_id", user.id)
-              .in("id", pinnedIds.TASK)
-          : Promise.resolve(emptyResult),
-        pinnedIds.GOAL.length > 0
-          ? supabase
-              .from("tasks")
-              .select(taskSelect)
               .eq("user_id", user.id)
               .in("goal_id", pinnedIds.GOAL)
           : Promise.resolve(emptyResult),
@@ -599,13 +574,12 @@ export function GlobalMyList({
         goalsResult.error ||
         independentProjectsResult.error ||
         goalProjectsResult.error ||
-        independentTasksResult.error ||
-        goalTasksResult.error ||
         independentHabitsResult.error ||
         goalHabitsResult.error;
       if (firstError) throw firstError;
 
       type ProjectSourceRecord = {
+        global_rank?: number | string | null;
         id: string;
         name: string | null;
         priority: string | null;
@@ -613,23 +587,9 @@ export function GlobalMyList({
         stage: string | null;
         completed_at?: string | null;
         goal_id?: string | null;
-      };
-      type TaskSourceRecord = {
-        id: string;
-        name: string | null;
-        priority: string | null;
-        energy: string | null;
-        stage: string | null;
-        completed_at?: string | null;
-        goal_id?: string | null;
-        project_id?: string | null;
-        skill_id?: string | null;
-        skill?:
-          | { icon?: string | null; monument_id?: string | null }
-          | { icon?: string | null; monument_id?: string | null }[]
-          | null;
       };
       type HabitSourceRecord = {
+        global_order?: number | string | null;
         id: string;
         name: string | null;
         energy: string | null;
@@ -645,29 +605,49 @@ export function GlobalMyList({
         (independentProjectsResult.data ?? []) as ProjectSourceRecord[];
       const goalProjectRows =
         (goalProjectsResult.data ?? []) as ProjectSourceRecord[];
-      const independentTaskRows =
-        (independentTasksResult.data ?? []) as TaskSourceRecord[];
-      const goalTaskRows = (goalTasksResult.data ?? []) as TaskSourceRecord[];
+      const pinnedTaskIds = new Set(pinnedIds.TASK);
+      const independentTaskRows = taskRows.filter((task) =>
+        pinnedTaskIds.has(task.id)
+      );
+      const taskGoalId = (task: TaskLite) =>
+        (task.project_id && hierarchy.projectGoalIdById.get(task.project_id)) ||
+        task.goal_id || null;
+      const tasksByGoal = new Map<string, TaskLite[]>();
+      for (const task of taskRows) {
+        const goalId = taskGoalId(task);
+        if (!goalId || !pinnedIds.GOAL.includes(goalId)) continue;
+        const tasks = tasksByGoal.get(goalId) ?? [];
+        tasks.push(task);
+        tasksByGoal.set(goalId, tasks);
+      }
       const independentHabitRows =
         (independentHabitsResult.data ?? []) as HabitSourceRecord[];
       const goalHabitRows =
         (goalHabitsResult.data ?? []) as HabitSourceRecord[];
-      const projectRowsById = new Map<string, ProjectSourceRecord>();
-      [...independentProjectRows, ...goalProjectRows].forEach((project) => {
-        if (project.id) projectRowsById.set(project.id, project);
-      });
-      const projectRows = Array.from(projectRowsById.values());
-      const projectIds = projectRows
-        .map((project) => project.id)
-        .filter((projectId): projectId is string => Boolean(projectId));
-      const projectIconById = new Map<string, string>();
+      const projectIds = new Set(
+        [...independentProjectRows, ...goalProjectRows].map((project) => project.id)
+      );
+      for (const task of independentTaskRows) {
+        if (task.project_id) projectIds.add(task.project_id);
+      }
+      const taskSkillIdsByProject = new Map<string, string[]>();
+      for (const task of taskRows) {
+        if (!task.project_id || !task.skill_id) continue;
+        const ids = taskSkillIdsByProject.get(task.project_id) ?? [];
+        ids.push(task.skill_id);
+        taskSkillIdsByProject.set(task.project_id, ids);
+        const icon = task.skill_icon?.trim();
+        if (icon && !skillIconById.has(task.skill_id)) {
+          skillIconById.set(task.skill_id, icon);
+        }
+      }
       const projectSkillIdsById = new Map<string, string[]>();
-      if (projectIds.length > 0) {
+      if (projectIds.size > 0) {
         const { data: projectSkillRowsData, error: projectSkillRowsError } =
           await supabase
             .from("project_skills")
             .select("project_id, skill_id")
-            .in("project_id", projectIds);
+            .in("project_id", [...projectIds]);
         if (projectSkillRowsError) throw projectSkillRowsError;
 
         ((projectSkillRowsData ?? []) as {
@@ -684,15 +664,6 @@ export function GlobalMyList({
             if (!currentSkillIds.includes(skillId)) {
               projectSkillIdsById.set(projectId, [...currentSkillIds, skillId]);
             }
-          }
-
-          if (projectIconById.has(projectId)) return;
-
-          const icon = skillId
-            ? skillIconById.get(skillId) ?? null
-            : null;
-          if (icon) {
-            projectIconById.set(projectId, icon);
           }
         });
       }
@@ -719,6 +690,17 @@ export function GlobalMyList({
         return goalId ? (hierarchy.goalMonumentIdById.get(goalId) ?? null) : null;
       };
 
+      const sourceIcon = (goalId?: string | null, monumentId?: string | null) =>
+        (goalId && hierarchy.goalAreaIconById.get(goalId)) ||
+        (monumentId && hierarchy.monumentById.get(monumentId)?.emoji?.trim()) || null;
+      const projectIcon = (projectId: string, goalId?: string | null) =>
+        resolveProjectEmoji(
+          projectSkillIdsById.get(projectId) ?? [],
+          taskSkillIdsByProject.get(projectId) ?? [],
+          skillIconById,
+          sourceIcon(goalId, resolveProjectMonumentId(projectId, goalId))
+        );
+
       const buildProjectRow = (
         project: ProjectSourceRecord,
         options?: {
@@ -729,17 +711,19 @@ export function GlobalMyList({
       ): MyListPinnedSourceRow => {
         const monumentId = resolveProjectMonumentId(project.id, project.goal_id);
         const realCompletedAt = readRealProjectCompletedAt(project);
+        const icon = projectIcon(project.id, project.goal_id);
         return {
           id: project.id,
           sourceType: "PROJECT" as const,
           rowKind: options?.rowKind,
           title: project.name ?? "Untitled Project",
-          icon: projectIconById.get(project.id) ?? null,
+          icon,
           skillIds: projectSkillIdsById.get(project.id) ?? [],
-          skillIcon: projectIconById.get(project.id) ?? null,
+          skillIcon: icon,
           monumentId,
           ...resolveMonumentMetadata(monumentId),
-          priority: project.priority,
+          priority: resolvePriorityLabel(project.priority, lookups.priority),
+          globalRank: parseGlobalRank(project.global_rank),
           priorityId: metadataByKey.get(`PROJECT:${project.id}`)?.priorityId ?? null,
           dayBucketId: metadataByKey.get(`PROJECT:${project.id}`)?.dayBucketId ?? null,
           energy: project.energy,
@@ -753,19 +737,16 @@ export function GlobalMyList({
       };
 
       const buildTaskRow = (
-        task: TaskSourceRecord,
+        task: TaskLite,
         options?: {
           isPinned?: boolean;
           rowKind?: MyListPinnedSourceRow["rowKind"];
-          useRealTaskCompletion?: boolean;
         }
       ): MyListPinnedSourceRow => {
-        const skill = Array.isArray(task.skill) ? task.skill[0] : task.skill;
-        const goalMonumentId = task.goal_id
-          ? hierarchy.goalMonumentIdById.get(task.goal_id) ?? null
-          : null;
+        const goalId = taskGoalId(task);
+        const goalMonumentId = goalId ? hierarchy.goalMonumentIdById.get(goalId) : null;
         const projectMonumentId = resolveProjectMonumentId(task.project_id);
-        const skillMonumentId = readCleanId(skill?.monument_id);
+        const skillMonumentId = readCleanId(task.skill_monument_id);
         const monumentId = goalMonumentId ?? projectMonumentId ?? skillMonumentId;
         return {
           id: task.id,
@@ -773,21 +754,24 @@ export function GlobalMyList({
           rowKind: options?.rowKind,
           title: task.name ?? "Untitled Task",
           icon:
-            skill?.icon ??
-            (task.skill_id ? skillIconById.get(task.skill_id) ?? null : null),
+            task.skill_icon?.trim() ||
+            (task.skill_id && skillIconById.get(task.skill_id)) ||
+            (task.project_id && projectIcon(task.project_id, goalId)) ||
+            sourceIcon(goalId, monumentId),
           skillId: task.skill_id ?? null,
           skillMonumentId,
-          goalId: task.goal_id ?? null,
+          goalId,
           projectId: task.project_id ?? null,
           monumentId,
           ...resolveMonumentMetadata(monumentId),
           priority: task.priority,
+          created_at: task.created_at,
           priorityId: metadataByKey.get(`TASK:${task.id}`)?.priorityId ?? null,
           dayBucketId: metadataByKey.get(`TASK:${task.id}`)?.dayBucketId ?? null,
           energy: task.energy,
           stage: task.stage,
           isPinned: options?.isPinned ?? pinnedIds.TASK.includes(task.id),
-          completedAt: options?.useRealTaskCompletion
+          completedAt: goalId || task.project_id
             ? readCleanId(task.completed_at)
             : completionByKey.get(`TASK:${task.id}`) ?? null,
         };
@@ -812,14 +796,16 @@ export function GlobalMyList({
           rowKind: options?.rowKind,
           title: habit.name ?? "Untitled Habit",
           icon:
-            skill?.icon ??
-            (habit.skill_id ? skillIconById.get(habit.skill_id) ?? null : null),
+            skill?.icon?.trim() ||
+            (habit.skill_id && skillIconById.get(habit.skill_id)) ||
+            sourceIcon(habit.goal_id, monumentId),
           skillId: habit.skill_id ?? null,
           skillMonumentId,
           goalId: habit.goal_id ?? null,
           monumentId,
           ...resolveMonumentMetadata(monumentId),
           priority: "MEDIUM",
+          globalRank: parseGlobalRank(habit.global_order),
           priorityId: metadataByKey.get(`HABIT:${habit.id}`)?.priorityId ?? null,
           dayBucketId: metadataByKey.get(`HABIT:${habit.id}`)?.dayBucketId ?? null,
           energy: habit.energy,
@@ -834,6 +820,10 @@ export function GlobalMyList({
           name: string | null;
           emoji?: string | null;
           priority: string | null;
+          priority_code?: string | null;
+          priority_order?: number | null;
+          priority_rank?: number | null;
+          global_rank?: number | string | null;
           energy: string | null;
           status: string | null;
           active?: boolean | null;
@@ -855,10 +845,12 @@ export function GlobalMyList({
             id: goal.id,
             sourceType: "GOAL" as const,
             title: goal.name ?? "Untitled Goal",
-            goalIcon: goal.emoji ?? null,
-            icon: goal.emoji ?? null,
+            goalIcon: goal.emoji?.trim() || null,
+            icon: goal.emoji?.trim() || sourceIcon(goal.id, resolvedMonumentId),
             monumentId: resolvedMonumentId,
-            priority: goal.priority,
+            priority: resolvePriorityLabel(goal.priority_code || goal.priority, lookups.priority),
+            globalRank: parseGlobalRank(goal.global_rank),
+            priorityOrder: parseGlobalRank(goal.priority_order ?? goal.priority_rank),
             priorityId: metadataByKey.get(`GOAL:${goal.id}`)?.priorityId ?? null,
             dayBucketId: metadataByKey.get(`GOAL:${goal.id}`)?.dayBucketId ?? null,
             energy: goal.energy,
@@ -870,26 +862,28 @@ export function GlobalMyList({
               .map((project) =>
                 buildProjectRow(project, { useRealProjectCompletion: true })
               ),
-            tasks: goalTaskRows
-              .filter((task) => task.goal_id === goal.id)
-              .map((task) => buildTaskRow(task, { useRealTaskCompletion: true })),
+            tasks: (tasksByGoal.get(goal.id) ?? [])
+              .map((task) => buildTaskRow(task)),
             habits: goalHabitRows
               .filter((habit) => habit.goal_id === goal.id)
               .map((habit) => buildHabitRow(habit)),
           };
-        }).sort(
-          (left, right) =>
-            (orderByKey.get(`${left.sourceType}:${left.id}`) ?? 0) -
-            (orderByKey.get(`${right.sourceType}:${right.id}`) ?? 0)
-        );
+        });
+
+      const tasksByProject = new Map<string, MyListPinnedSourceRow[]>();
+      for (const task of taskRows) {
+        if (!task.project_id || !pinnedIds.PROJECT.includes(task.project_id)) continue;
+        const children = tasksByProject.get(task.project_id) ?? [];
+        children.push(buildTaskRow(task));
+        tasksByProject.set(task.project_id, children);
+      }
 
       const topLevelRows = [
-        ...independentProjectRows.map((project) =>
-          buildProjectRow(project, {
-            isPinned: true,
-            rowKind: "PINNED_SOURCE",
-          })
-        ),
+        ...independentProjectRows.map((project) => ({
+          ...buildProjectRow(project, { isPinned: true, rowKind: "PINNED_SOURCE" }),
+          tasks: tasksByProject.get(project.id),
+          sourceCompleted: Boolean(readRealProjectCompletedAt(project)),
+        })),
         ...independentTaskRows.map((task) =>
           buildTaskRow(task, {
             isPinned: true,
@@ -902,16 +896,14 @@ export function GlobalMyList({
             rowKind: "PINNED_SOURCE",
           })
         ),
-      ].sort(
-        (left, right) =>
-          (orderByKey.get(`${left.sourceType}:${left.id}`) ?? 0) -
-          (orderByKey.get(`${right.sourceType}:${right.id}`) ?? 0)
-      );
+      ].sort(comparePinnedRows);
 
       return { topLevelRows, pinnedGoalRows: goalRows };
     };
 
-    const loadMyListData = async () => {
+    let loadVersion = 0;
+    let pinsChanged = false;
+    const loadMyListData = async (version: number) => {
       const [
         taskRows,
         skillRows,
@@ -940,7 +932,7 @@ export function GlobalMyList({
             .order("created_at", { ascending: true }),
           supabase
             .from("goals")
-            .select("id,monument_id,roadmap_id")
+            .select("id,area_id,monument_id,roadmap_id")
             .eq("user_id", user.id),
           supabase
             .from("projects")
@@ -948,11 +940,11 @@ export function GlobalMyList({
             .eq("user_id", user.id),
           supabase
             .from("roadmaps")
-            .select("id,monument_id")
+            .select("id,area_id,monument_id")
             .eq("user_id", user.id),
         ]);
 
-      if (!active) return;
+      if (!active || version !== loadVersion) return;
       if (scheduledRowsResult.error) {
         throw scheduledRowsResult.error;
       }
@@ -1008,11 +1000,18 @@ export function GlobalMyList({
             Boolean(entry[0])
           )
       );
+      const roadmapAreas = new Map(
+        ((hierarchyRoadmapsResult.data ?? []) as MyListHierarchyRoadmapRow[])
+          .map((row) => [row.id, row.area_id])
+      );
+      const goalAreaIconById = new Map<string, string>();
       const goalMonumentIdById = new Map(
         ((hierarchyGoalsResult.data ?? []) as MyListHierarchyGoalRow[])
           .map((goal) => {
             const goalId = readCleanId(goal.id);
             const roadmapId = readCleanId(goal.roadmap_id);
+            const area = getAreaById(goal.area_id ?? (roadmapId && roadmapAreas.get(roadmapId)));
+            if (area) goalAreaIconById.set(goal.id, area.emoji);
             const monumentId =
               readCleanId(goal.monument_id) ??
               (roadmapId ? roadmapMonumentIdById.get(roadmapId) ?? null : null);
@@ -1034,23 +1033,30 @@ export function GlobalMyList({
       );
 
       const localPinnedIds = readPinnedSourceItemIds(user.id);
-      const pinnedItems = await loadPinnedSourceMyListItems({
+      const storedPins = await loadPinnedSourceMyListItems({
         userId: user.id,
         localPinnedIds,
       }).catch((error) => {
         console.error("Failed to load Supabase My List pinned source items", error);
-        return Object.entries(localPinnedIds).flatMap(([sourceType, sourceIds]) =>
-          sourceIds.map((sourceId, index) => ({
-            sourceType: sourceType as MyListPinnedSourceStorageItem["sourceType"],
-            sourceId,
-            done: false,
-            completedAt: null,
-            priorityId: null,
-            dayBucketId: null,
-            sortOrder: index,
-          }))
-        );
+        return null;
       });
+      if (!active || version !== loadVersion) return;
+      // Pin events fire before the write finishes. Keep the event's membership
+      // while reusing persisted order and metadata for existing pins.
+      const pinnedItems = storedPins && !pinsChanged
+        ? storedPins
+        : Object.entries(localPinnedIds).flatMap(([type, ids]) => {
+            const sourceType = type as MyListPinnedSourceStorageItem["sourceType"];
+            return ids.map((sourceId, index) =>
+              storedPins?.find((item) =>
+                item.sourceType === sourceType && item.sourceId === sourceId
+              ) ?? {
+                sourceType, sourceId, done: false, completedAt: null,
+                priorityId: null, dayBucketId: null, sortOrder: index,
+              }
+            );
+          });
+      pinsChanged = false;
       writePinnedSourceItemIds(
         user.id,
         pinnedItems.reduce(
@@ -1067,7 +1073,8 @@ export function GlobalMyList({
         ),
         { notify: false }
       );
-      const pinnedRowsResult = await loadPinnedSourceRows(skillRows, pinnedItems, {
+      const pinnedRowsResult = await loadPinnedSourceRows(skillRows, taskRows, pinnedItems, {
+        goalAreaIconById,
         goalMonumentIdById,
         projectGoalIdById,
         monumentById,
@@ -1075,7 +1082,7 @@ export function GlobalMyList({
         console.error("Failed to load My List pinned source rows", error);
         return { topLevelRows: [], pinnedGoalRows: [] };
       });
-      if (!active) return;
+      if (!active || version !== loadVersion) return;
 
       taskRows.forEach((task) => confirmedTaskSkillsRef.current.set(task.id, task.skill_id ?? null));
       setTasks(taskRows);
@@ -1099,29 +1106,29 @@ export function GlobalMyList({
       );
     };
 
-    void loadMyListData().catch(() => {
-      if (!active) return;
-      setTasks([]);
-      setPinnedSourceRows([]);
-      setPinnedGoalRows([]);
-      setSkills([]);
-      setSkillCategories([]);
-      setScheduledTaskIds(new Set());
-    });
-
-    const handlePinnedSourcesChanged = () => {
-      void loadMyListData().catch(() => {
-        if (!active) return;
+    const reload = (initial = false) => {
+      const version = ++loadVersion;
+      void loadMyListData(version).catch((error) => {
+        if (!active || version !== loadVersion) return;
+        console.error("Failed to load My List", error);
+        if (initial) {
+          setTasks([]);
+          setSkills([]);
+          setSkillCategories([]);
+          setScheduledTaskIds(new Set());
+        }
         setPinnedSourceRows([]);
         setPinnedGoalRows([]);
       });
     };
-    const handleCreatorEntitySaved = () => {
-      void loadMyListData().catch(() => {
-        if (!active) return;
-        setPinnedSourceRows([]);
-        setPinnedGoalRows([]);
-      });
+    reload(true);
+    const handlePinnedSourcesChanged = () => {
+      pinsChanged = true;
+      reload();
+    };
+    const handleCreatorEntitySaved = (event: Event) => {
+      if ((event as CustomEvent).detail?.source === "my-list-task") return;
+      reload();
     };
     window.addEventListener(
       MY_LIST_PINNED_SOURCE_ITEMS_CHANGED_EVENT,
@@ -1213,7 +1220,7 @@ export function GlobalMyList({
           ),
           tasks: goal.tasks?.map((task) =>
             task.sourceType === row.sourceType && task.id === row.id
-              ? { ...task, isPinned: false, completedAt: null }
+              ? { ...task, isPinned: false }
               : task
           ),
           habits: goal.habits?.map((habit) =>
@@ -1585,7 +1592,7 @@ export function GlobalMyList({
           currentRow.sourceType === row.sourceType && currentRow.id === row.id
             ? { ...currentRow, ...updates }
             : currentRow
-        )
+        ).sort(comparePinnedRows)
       );
       setPinnedGoalRows((currentRows) =>
         currentRows.map((goal) => ({
@@ -1822,27 +1829,25 @@ export function GlobalMyList({
       }
 
       const currentStage = task.stage;
-      const isCurrentlyCompleted = currentStage === "PERFECT";
+      const linked = Boolean(task.goal_id || task.project_id);
+      const isCurrentlyCompleted =
+        currentStage === "PERFECT" || (linked && Boolean(task.completed_at));
       const snapshots = previousStageRef.current;
       let nextStage: TaskLite["stage"];
 
       if (isCurrentlyCompleted) {
-        nextStage = snapshots.get(taskId) ?? "PRODUCE";
+        nextStage = snapshots.get(taskId) ??
+          (currentStage === "PERFECT" ? "PRODUCE" : currentStage);
       } else {
         snapshots.set(taskId, currentStage);
         nextStage = "PERFECT";
-      }
-
-      if (nextStage === currentStage) {
-        if (!isCurrentlyCompleted) snapshots.delete(taskId);
-        return true;
       }
 
       const selectedSkillId = xpContext.skillId?.trim() || task.skill_id?.trim();
       const selectedMonumentId =
         xpContext.monumentId?.trim() || task.skill_monument_id?.trim() || null;
 
-      if (!isCurrentlyCompleted && !selectedSkillId) {
+      if (!linked && !isCurrentlyCompleted && !selectedSkillId) {
         snapshots.delete(taskId);
         void hapticWarningPattern();
         return false;
@@ -1854,8 +1859,33 @@ export function GlobalMyList({
         return nextIds;
       });
 
+      const completedAt = isCurrentlyCompleted ? null : new Date().toISOString();
+      const syncLinkedTask = (stage: string, timestamp: string | null) => {
+        if (!linked) return;
+        const update = (row: MyListPinnedSourceRow) =>
+          row.sourceType === "TASK" && row.id === taskId
+            ? { ...row, stage, completedAt: timestamp }
+            : row;
+        setPinnedSourceRows((rows) => rows.map((row) =>
+          row.tasks ? { ...row, tasks: row.tasks.map(update) } : update(row)
+        ));
+        setPinnedGoalRows((goals) =>
+          goals.map((goal) => ({ ...goal, tasks: goal.tasks?.map(update) }))
+        );
+      };
+      const notifyCompletion = () => {
+        if (!linked) return;
+        window.dispatchEvent(new CustomEvent("creator:entity-saved", {
+          detail: {
+            entityType: "TASK", entityId: taskId, action: "updated",
+            projectId: task.project_id, goalId: task.goal_id,
+            source: "my-list-task",
+          },
+        }));
+      };
+      syncLinkedTask(nextStage, completedAt);
       try {
-        if (isCurrentlyCompleted) {
+        if (!completedAt) {
           const { error } = await updateMyListTaskCompletion(
             taskId,
             nextStage,
@@ -1863,27 +1893,23 @@ export function GlobalMyList({
           );
           if (error) throw error;
 
-          await reverseMyListTaskXp(taskId);
+          await reverseMyListTaskXp(task);
 
           snapshots.delete(taskId);
           setTasks((currentTasks) =>
             currentTasks.map((item) =>
-              item.id === taskId ? { ...item, stage: nextStage } : item
+              item.id === taskId ? { ...item, stage: nextStage, completed_at: null } : item
             )
           );
+          notifyCompletion();
           dispatchAreaCardStatusRefresh();
           return true;
         }
 
-        await reverseMyListTaskXp(taskId);
+        await reverseMyListTaskXp(task);
 
-        if (!selectedSkillId) {
-          throw new Error("Missing skill context");
-        }
-
-        const skillIdForAward = selectedSkillId;
-
-        if (skillIdForAward !== task.skill_id) {
+        const skillIdForAward = selectedSkillId || null;
+        if (skillIdForAward && skillIdForAward !== task.skill_id) {
           const { error: skillError } = await updateTaskSkill(
             taskId,
             skillIdForAward
@@ -1891,7 +1917,6 @@ export function GlobalMyList({
           if (skillError) throw skillError;
         }
 
-        const completedAt = new Date().toISOString();
         const { error } = await updateMyListTaskCompletion(
           taskId,
           "PERFECT",
@@ -1921,6 +1946,7 @@ export function GlobalMyList({
               ? {
                   ...item,
                   stage: "PERFECT",
+                  completed_at: completedAt,
                   skill_id: skillIdForAward,
                   skill_monument_id: selectedMonumentId,
                 }
@@ -1941,9 +1967,11 @@ export function GlobalMyList({
         }
 
         void hapticComplete();
+        notifyCompletion();
         dispatchAreaCardStatusRefresh();
         return true;
       } catch (error) {
+        syncLinkedTask(currentStage, task.completed_at ?? null);
         console.error("My List task completion failed", error);
         if (!isCurrentlyCompleted) {
           const { error: rollbackError } = await updateMyListTaskCompletion(
@@ -1957,8 +1985,8 @@ export function GlobalMyList({
         } else {
           const { error: rollbackError } = await updateMyListTaskCompletion(
             taskId,
-            "PERFECT",
-            new Date().toISOString()
+            currentStage,
+            task.completed_at ?? (linked ? null : new Date().toISOString())
           );
           if (rollbackError) {
             console.error("My List undo rollback failed", rollbackError);
