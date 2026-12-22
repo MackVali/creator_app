@@ -7537,6 +7537,7 @@ export function MatrixContent({
             reason: "XP award returned no surge payload",
           };
         }
+        mark?.("XP confirmed");
         dispatchCreatorXpBurstStatus("XP: matrix visual helper");
         dispatchCreatorXpRewardVisual({
           surge,
@@ -8426,6 +8427,7 @@ export function MatrixContent({
           };
         }
 
+        mark?.("XP confirmed");
         dispatchCreatorXpBurstStatus("XP: matrix visual helper");
         dispatchCreatorXpRewardVisual({
           surge: result.surge,
