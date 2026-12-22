@@ -373,7 +373,7 @@ export function ProjectsDropdown({
         collapseEmbeddedEmptyProjects
           ? "overflow-visible px-0 pb-0 pt-0"
           : workspaceEmbedded
-          ? "overflow-visible px-0 pb-3 pt-0"
+          ? "overflow-visible px-0 pb-1 pt-0"
           : "overflow-hidden px-1.5 pb-2.5 pt-1.5 sm:px-2 sm:pb-3 sm:pt-2"
       }
     >
@@ -421,7 +421,7 @@ export function ProjectsDropdown({
                 {workspaceEmbedded ? (
                   <motion.div
                     key="campaign-drawer-project-actions"
-                    className="mb-1.5 mt-2 flex w-full items-center justify-between gap-3 px-1.5"
+                    className="mt-2 flex w-full items-center justify-between gap-3 px-1.5"
                     layout={prefersReducedMotion ? undefined : "position"}
                     transition={
                       prefersReducedMotion
@@ -512,7 +512,7 @@ export function ProjectsDropdown({
         )}
         {!hideAddProjectControl &&
         (!workspaceEmbedded || projects.length === 0) ? (
-          <div className={workspaceEmbedded ? "pt-0.5" : "pt-1"}>
+          <div className={workspaceEmbedded ? "flex w-full justify-end pt-0.5" : "pt-1"}>
             <button
               type="button"
               onPointerDown={(event) => {

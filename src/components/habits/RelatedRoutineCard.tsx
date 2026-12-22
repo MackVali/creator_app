@@ -329,9 +329,7 @@ function RoutineHabitRowBody({
       <div
         className={clsx(
           "relative flex min-h-[34px] w-full min-w-0 select-none items-center gap-1.5 overflow-hidden rounded-md border px-1.5 py-1 text-left text-white transition sm:min-h-[36px] sm:gap-2 sm:px-2",
-          habit.completed
-            ? "border-emerald-50/20 bg-emerald-950/18 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-            : "border-white/8 bg-[linear-gradient(180deg,rgba(66,66,66,0.18)_0%,rgba(28,28,28,0.74)_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-white/18 hover:bg-white/[0.04]",
+          "border-transparent bg-transparent shadow-none hover:bg-white/[0.035] active:bg-white/[0.05]",
           habit.pending ? "pointer-events-none opacity-75 brightness-95" : null,
           onHabitCompletionToggle && !habit.pending ? "cursor-pointer" : null,
           isDragging ? "shadow-2xl" : null
@@ -1843,12 +1841,12 @@ export function RelatedRoutineCard({
 
   const popup = areaHubCompact ? (
     <GoalReveal open={open} empty={localHabits.length === 0}>
-      <div ref={handleInlinePanelRef} className="pt-0.5">
+      <div ref={handleInlinePanelRef} className="pt-0">
         <div
-          className="overflow-hidden rounded-xl border border-white/8 bg-[#090A0C] shadow-[0_12px_30px_rgba(0,0,0,0.3)]"
+          className="overflow-hidden rounded-b-[8px] border border-t-0 border-white/[0.055] bg-[#090A0D]/95"
           aria-labelledby={headingId}
         >
-          <div className="border-t border-white/8">{routinePanel}</div>
+          <div>{routinePanel}</div>
         </div>
       </div>
     </GoalReveal>
@@ -1892,7 +1890,7 @@ export function RelatedRoutineCard({
       <div
         className={clsx(
           areaHubCompact
-            ? "group relative w-full overflow-hidden min-h-[48px] rounded-[8px] border border-white/[0.055] bg-[#090A0D]/95 px-2 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.02)] transition-colors hover:bg-[#101116]"
+            ? `group relative w-full overflow-hidden min-h-[48px] ${open ? "rounded-t-[8px]" : "rounded-[8px]"} border border-white/[0.055] bg-[#090A0D]/95 px-2 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.02)] transition-colors hover:bg-[#101116]`
             : "goal-card group relative flex w-full transform-gpu overflow-hidden text-white transition duration-200 select-none shimmer-border aspect-[5/6] flex-col border-2 border-yellow-400 shadow-[0_10px_26px_-14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.06)] hover:-translate-y-0.5",
           areaHubCompact
             ? null
