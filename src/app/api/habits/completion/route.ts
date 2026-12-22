@@ -70,51 +70,35 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    if (action === 'complete') {
+    // The lifecycle RPC above has already persisted the day. The completion
+    // ledger and streak calculation now operate on independent data: streaks
+    // read habit_completion_days, not completion_events. Await both, but do
+    // not make Matrix XP wait for their round trips to happen in sequence.
+    const [completionResult, streakResult] = await Promise.allSettled([
+      ensureCompletionEvent({
+        client: supabase,
+        userId: user.id,
+        input: {
+          action,
+          sourceType: 'HABIT',
+          sourceId: habitId,
+          completedAt: completionTimestamp,
+          scheduleInstanceId,
+          wasScheduled: Boolean(scheduleInstanceId),
+          durationMin,
+          timeZone: resolvedTimeZone,
+        },
+      }),
+      refreshHabitStreak(supabase, habitId, user.id),
+    ])
 
-      try {
-        await ensureCompletionEvent({
-          client: supabase,
-          userId: user.id,
-          input: {
-            action: 'complete',
-            sourceType: 'HABIT',
-            sourceId: habitId,
-            completedAt: completionTimestamp,
-            scheduleInstanceId,
-            wasScheduled: Boolean(scheduleInstanceId),
-            durationMin,
-            timeZone: resolvedTimeZone,
-          },
-        })
-      } catch (completionError) {
-        if (!isCompletionSchemaMissing(completionError)) {
-          console.error('Failed to record habit completion event', completionError)
-        }
-      }
-    } else {
-      try {
-        await ensureCompletionEvent({
-          client: supabase,
-          userId: user.id,
-          input: {
-            action: 'undo',
-            sourceType: 'HABIT',
-            sourceId: habitId,
-            completedAt: completionTimestamp,
-            scheduleInstanceId,
-            wasScheduled: Boolean(scheduleInstanceId),
-            timeZone: resolvedTimeZone,
-          },
-        })
-      } catch (completionError) {
-        if (!isCompletionSchemaMissing(completionError)) {
-          console.error('Failed to revoke habit completion event', completionError)
-        }
-      }
+    if (completionResult.status === 'rejected' && !isCompletionSchemaMissing(completionResult.reason)) {
+      console.error(
+        action === 'complete' ? 'Failed to record habit completion event' : 'Failed to revoke habit completion event',
+        completionResult.reason,
+      )
     }
-
-    await refreshHabitStreak(supabase, habitId, user.id)
+    if (streakResult.status === 'rejected') throw streakResult.reason
 
     const lifecycle = lifecycleRows?.[0] ?? null
     return NextResponse.json({
