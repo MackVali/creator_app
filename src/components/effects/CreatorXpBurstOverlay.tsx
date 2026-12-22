@@ -19,7 +19,6 @@ type Particle = {
     id?: string;
     target: { x: number; y: number };
     arrived: boolean;
-    fast: boolean;
   };
   x: number;
   y: number;
@@ -56,7 +55,6 @@ type ResolvedCreatorXpBurstDetail = Omit<
 const PARTICLE_COLORS = ["#22c55e", "#86efac", "#4ade80", "#052e16", "#dcfce7"];
 const DPR_CAP = 2;
 const MAGNET_DURATION_MS = 820;
-const MATRIX_MAGNET_DURATION_MS = 450;
 const ARRIVAL_DISTANCE_PX = 16;
 const TARGET_SELECTOR_BY_ORIGIN = {
   "surge hex": '[data-creator-xp-target="surge-hex"]',
@@ -128,7 +126,6 @@ function spawnParticles(
     id: detail.burstId,
     target: rectCenter(detail.targetRect),
     arrived: false,
-    fast: Boolean(detail.matrixFast),
   };
   const sourceScale = Math.min(
     options?.exaggerated ? 1.75 : 1.25,
@@ -168,7 +165,7 @@ function spawnParticles(
       color: PARTICLE_COLORS[index % PARTICLE_COLORS.length],
       mode: "drop",
       bornAt: now,
-      magnetAt: now + (burst.fast ? randomBetween(90, 150) : randomBetween(350, 500)),
+      magnetAt: now + randomBetween(350, 500),
       floorY: floorY + randomBetween(-4, 16),
       spin: randomBetween(0, Math.PI),
       spinVelocity: randomBetween(-0.18, 0.18),
@@ -279,8 +276,7 @@ export default function CreatorXpBurstOverlay() {
           const dy = target.y - particle.y;
           const distance = Math.max(1, Math.hypot(dx, dy));
           const magnetAge = Math.max(0, time - particle.magnetAt);
-          const duration = burst.fast ? MATRIX_MAGNET_DURATION_MS : MAGNET_DURATION_MS;
-          const ramp = Math.min(1, magnetAge / duration);
+          const ramp = Math.min(1, magnetAge / MAGNET_DURATION_MS);
           const pull = (0.34 + ramp * 1.18) * (1 + Math.max(0, 120 - distance) / 72);
           particle.vx += (dx / distance) * pull * dt;
           particle.vy += (dy / distance) * pull * dt;
@@ -290,13 +286,7 @@ export default function CreatorXpBurstOverlay() {
           particle.y += particle.vy * dt;
           particle.size = Math.max(0.5, particle.baseSize * Math.min(1, distance / 105));
           particle.alpha = Math.min(1, Math.max(0, distance / 90));
-          if (burst.fast) {
-            // Converge even from the bottom of a tall viewport.
-            const step = Math.min(1, (dt * 16.67) / Math.max(1, duration - magnetAge));
-            particle.x += (target.x - particle.x) * step;
-            particle.y += (target.y - particle.y) * step;
-          }
-          if (distance < ARRIVAL_DISTANCE_PX || magnetAge >= (burst.fast ? duration : 1150)) {
+          if (distance < ARRIVAL_DISTANCE_PX || magnetAge >= 1150) {
             if (!burst.arrived) {
               burst.arrived = true;
               dispatchCreatorXpBurstArrived(burst.id);
