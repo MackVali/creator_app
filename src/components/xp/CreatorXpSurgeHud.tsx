@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -103,13 +104,16 @@ function forgeTiming(build: number, fill: number, fade: number) {
   return { build, fill, fade, fillEnd: build + fill, duration: build + fill + fade };
 }
 
-const DEFAULT_FORGE = forgeTiming(300, 720, 430);
-const MATRIX_FORGE = forgeTiming(120, 420, 220);
+// Playback is independent of completion-to-reward latency. Keep the original
+// deliberate 1900ms fill while retaining the Crystal Forge visual design.
+const DEFAULT_FORGE = forgeTiming(300, 1900, 430);
+const BURST_ARRIVAL_FALLBACK_MS = 820;
+const FORGE_SETTLE_MS = 240;
 const MATRIX_SLOT_HEIGHT = 208;
 const MATRIX_TOP_OFFSET = 72;
-const CREATOR_XP_LEVEL_BREAK_FILL_DURATION_MS = 920;
+const CREATOR_XP_LEVEL_BREAK_FILL_DURATION_MS = 1180;
 const CREATOR_XP_HEX_IGNITION_DURATION_MS = 720;
-const CREATOR_XP_LEVEL_BREAK_HOLD_MS = 90;
+const CREATOR_XP_LEVEL_BREAK_HOLD_MS = 150;
 const CREATOR_XP_LEVEL_BREAK_OVERLOAD_MS = 430;
 const CREATOR_XP_LEVEL_BREAK_ROLLOVER_MS = 390;
 const CREATOR_XP_HEX_ACTIVE_COLOR = "rgb(74, 222, 128)";
@@ -397,10 +401,10 @@ function CreatorXpHexBadge({
   const hasGain =
     progressTarget - progressFrom > (isLevelBreak ? CREATOR_XP_HEX_GAIN_EPSILON : 0);
   const forgeActive = !isLevelBreak && !prefersReducedMotion && burnActive && hasGain;
-  const timing = surge.matrixReward && !isLevelBreak ? MATRIX_FORGE : DEFAULT_FORGE;
+  const timing = DEFAULT_FORGE;
   const elapsed = useForgeElapsed(forgeActive, timing.duration);
   const targetRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (targetRef.current) surge.matrixReward?.onReady(targetRef.current);
   }, [surge]);
   const fill = smoothstep((elapsed - timing.build) / timing.fill);
@@ -950,19 +954,25 @@ function CreatorXpSurgeHud({
   const surgeId = surge?.id ?? null;
   const matrixReward = surge?.matrixReward;
   const [exitingId, setExitingId] = useState<number | null>(null);
-  const fast = Boolean(matrixReward && !surge?.levelBreak);
+  // Matrix can begin the normal-speed forge as soon as its confirmed HUD mounts.
+  const startForgeImmediately = Boolean(matrixReward && !surge?.levelBreak);
 
   useEffect(() => {
     if (!surge) return;
     const timeout = window.setTimeout(
       () => matrixReward ? setExitingId(surge.id) : onDismiss(surge.id),
-      surge.levelBreak ? 3400 : fast ? MATRIX_FORGE.duration + 240 : 3200
+      surge.levelBreak
+        ? 3400
+        : prefersReducedMotion
+          ? (startForgeImmediately ? 1000 : 3200)
+          : DEFAULT_FORGE.duration + FORGE_SETTLE_MS +
+            (startForgeImmediately ? 0 : BURST_ARRIVAL_FALLBACK_MS)
     );
     return () => window.clearTimeout(timeout);
-  }, [fast, matrixReward, onDismiss, surge]);
+  }, [startForgeImmediately, matrixReward, onDismiss, prefersReducedMotion, surge]);
 
   useEffect(() => {
-    if (surgeId === null || prefersReducedMotion || fast) return;
+    if (surgeId === null || prefersReducedMotion || startForgeImmediately) return;
     let hasIgnited = false;
     const ignite = () => {
       if (hasIgnited) return;
@@ -970,7 +980,7 @@ function CreatorXpSurgeHud({
       setArrivedId(surgeId);
       dispatchCreatorXpBurstStatus("XP: border ignite");
     };
-    const fallback = window.setTimeout(ignite, 820);
+    const fallback = window.setTimeout(ignite, BURST_ARRIVAL_FALLBACK_MS);
     const unsubscribe = subscribeToCreatorXpBurstArrivals(({ burstId }) => {
       if (matrixReward && burstId !== matrixReward.burstId) return;
       if (!matrixReward && burstId?.startsWith("matrix:")) return;
@@ -982,7 +992,7 @@ function CreatorXpSurgeHud({
       window.clearTimeout(fallback);
       unsubscribe();
     };
-  }, [fast, matrixReward, prefersReducedMotion, surgeId]);
+  }, [startForgeImmediately, matrixReward, prefersReducedMotion, surgeId]);
 
   const progressFrom = Math.min(Math.max(surge?.progressFrom ?? 0, 0), 100);
   const progressTo = Math.min(Math.max(surge?.progressTo ?? 0, 0), 100);
@@ -1047,7 +1057,7 @@ function CreatorXpSurgeHud({
               prefersReducedMotion={prefersReducedMotion}
               skillIcon={skillIcon}
               level={level}
-              burnActive={fast || arrivedId === surge.id}
+              burnActive={startForgeImmediately || arrivedId === surge.id}
               onLevelBreakReveal={setRevealedLevelBreakId}
             />
 
