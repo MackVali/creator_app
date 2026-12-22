@@ -82,9 +82,9 @@ export function dispatchCreatorXpRewardVisual({
     dispatched = true;
     matrix?.mark?.("XP animation");
     matrix?.mark?.("start");
+    if (matrix?.mark) window.requestAnimationFrame(() => matrix.mark?.("XP first visual frame"));
     dispatchCreatorXpBurst({
       burstId,
-      matrixFast: Boolean(matrix && !surge.levelBreak),
       sourceRect: matrix ? matrix.source() : normalizeSourceRect(sourceRect, sourcePoint),
       targetRect: target?.getBoundingClientRect(),
       targetOrigin: target ? "surge hex" : undefined,
