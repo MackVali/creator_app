@@ -58,11 +58,22 @@ it.each([false, true])("keeps overlap, overflow and level breaks independent (re
       y = 270;
     });
     expect(bursts.map((b) => b.burstId)).toEqual(["matrix:Writing", "matrix:Drawing", "matrix:Reading"]);
-    expect(bursts.map((b) => b.matrixFast)).toEqual([true, false, true]);
+    expect(bursts.every((b) => !("matrixFast" in b))).toBe(true);
     expect(bursts.every((b) => b.sourceRect?.top === 270)).toBe(true);
     expect(container.querySelectorAll('[id$="-reflection"]')).toHaveLength(reduced ? 0 : 2);
+    // Confirmed feedback is mounted immediately, but the ordinary hex must
+    // still be filling well after the old compressed Matrix timeline.
+    const writing = container.querySelector('[data-creator-xp-burst="matrix:Writing"]');
+    const progress = writing?.querySelector('path[stroke-width="4.4"]');
+    expect(progress).toBeTruthy();
+    expect(Number(progress?.getAttribute("stroke-dashoffset"))).toBe(reduced ? 55 : 75);
     dispatchCreatorXpBurstArrived("matrix:Drawing");
-    await vi.waitFor(() => expect(bursts).toHaveLength(4), { timeout: 2600 });
+    if (!reduced) {
+      await new Promise((resolve) => setTimeout(resolve, 850));
+      expect(Number(progress?.getAttribute("stroke-dashoffset"))).toBeGreaterThan(55);
+      expect(Number(progress?.getAttribute("stroke-dashoffset"))).toBeLessThan(75);
+    }
+    await vi.waitFor(() => expect(bursts).toHaveLength(4), { timeout: 4200 });
     expect(bursts[3].burstId).toBe("matrix:Running");
     expect(container.textContent).toContain("Drawing");
     await vi.waitFor(() => expect(hapticLevelUp).toHaveBeenCalledTimes(1), { timeout: 2000 });
