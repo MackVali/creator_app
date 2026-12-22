@@ -55,33 +55,20 @@ export function AddMonumentDialog({
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-[210] bg-black/75 backdrop-blur-sm" />
 
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-[220] max-h-[calc(100dvh-24px)] w-[calc(100vw-24px)] max-w-[460px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#191919] text-white shadow-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35">
-
-            <header className="flex items-center justify-between px-4 pt-3 pb-1">
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-white/45">
-                  Monument
-                </p>
-
-                <Dialog.Title className="sr-only">
-                  Create a monument
-                </Dialog.Title>
-
-                <Dialog.Description className="sr-only">Create a monument.</Dialog.Description>
-              </div>
-            </header>
-
-            <div className="max-h-[calc(100dvh-150px)] overflow-y-auto px-4 pt-2 pb-4">
-              <ProtectedRoute>
-                <MonumentCreationForm
-                  onCreate={handleCreate}
-                  onCancel={() => setOpen(false)}
-                  onLimitReached={handleLimitReached}
-                  variant="dialog"
-                  defaultAreaId={defaultAreaId}
-                />
-              </ProtectedRoute>
-            </div>
+          <Dialog.Content
+            aria-describedby={undefined}
+            className="app-surface-elevated fixed left-1/2 top-1/2 z-[220] max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-[420px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl p-4 outline-none sm:p-5"
+          >
+            <Dialog.Title className="sr-only">Create a monument</Dialog.Title>
+            <ProtectedRoute>
+              <MonumentCreationForm
+                onCreate={handleCreate}
+                onCancel={() => setOpen(false)}
+                onLimitReached={handleLimitReached}
+                variant="dialog"
+                defaultAreaId={defaultAreaId}
+              />
+            </ProtectedRoute>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

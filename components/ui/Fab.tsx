@@ -1560,8 +1560,11 @@ const HABIT_ADVANCED_SELECT_TRIGGER_CLASS =
 const HABIT_ADVANCED_SELECT_CONTENT_WRAPPER_CLASS =
   "rounded-md border-zinc-700/70 bg-zinc-950 shadow-xl shadow-black/45";
 const HABIT_ADVANCED_SELECT_CONTENT_CLASS = "bg-zinc-950";
+// The input, select trigger and skill wrapper already reserve a 1px border.
+const CONTEXTUAL_FIELD_BORDER_CLASS =
+  "!border-white/10 focus-within:!border-white/20 focus-visible:!border-white/20";
 const FAB_CREATION_CLOSED_FIELD_CLASS =
-  "rounded-md border border-white/10 bg-white/[0.05] text-white shadow-[0_0_0_1px_rgba(148,163,184,0.08)] focus:border-blue-400/60 focus:ring-0 focus-visible:ring-0";
+  "rounded-md border border-white/10 bg-white/[0.05] text-white shadow-[0_0_0_1px_var(--fab-field-outline,rgba(148,163,184,0.08))] focus:border-blue-400/60 focus:ring-0 focus-visible:ring-0";
 const FAB_CREATION_SELECT_TRIGGER_CLASS =
   FAB_CREATION_CLOSED_FIELD_CLASS;
 const FAB_CREATION_SELECT_CONTENT_WRAPPER_CLASS =
@@ -4457,7 +4460,9 @@ function FabCreationModeButton({
   isActive,
   onSelect,
   compact = false,
+  contextual = false,
 }: {
+  contextual?: boolean;
   mode: CreationModeOption;
   isActive: boolean;
   onSelect: (mode: CreationFormMode) => void;
@@ -4495,9 +4500,13 @@ function FabCreationModeButton({
       className={cn(
         "flex touch-manipulation items-center justify-center rounded-lg border backdrop-blur-xl transition duration-150",
         compact ? "h-8 w-8" : "h-9 w-9",
-        isActive
-          ? "border-white/18 bg-[linear-gradient(180deg,rgba(34,38,43,0.96),rgba(64,68,76,0.9))] text-white shadow-[0_10px_18px_rgba(0,0,0,0.28),inset_0_2px_4px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.08)] translate-y-[1px]"
-          : "border-white/10 bg-[linear-gradient(180deg,rgba(104,110,120,0.34),rgba(54,58,66,0.3))] text-white/68 shadow-[0_10px_18px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.14)] hover:border-white/16 hover:bg-[linear-gradient(180deg,rgba(118,124,134,0.38),rgba(60,64,72,0.34))] hover:text-white/86",
+        contextual
+          ? isActive
+            ? "translate-y-[1px] border-zinc-500/55 bg-zinc-800/72 text-zinc-100"
+            : "border-zinc-700/45 bg-zinc-900/58 text-zinc-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.035),0_8px_18px_rgba(0,0,0,0.12)] hover:border-zinc-600/70 hover:bg-zinc-800/64 hover:text-zinc-200 active:bg-zinc-800/80"
+          : isActive
+            ? "border-white/18 bg-[linear-gradient(180deg,rgba(34,38,43,0.96),rgba(64,68,76,0.9))] text-white shadow-[0_10px_18px_rgba(0,0,0,0.28),inset_0_2px_4px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.08)] translate-y-[1px]"
+            : "border-white/10 bg-[linear-gradient(180deg,rgba(104,110,120,0.34),rgba(54,58,66,0.3))] text-white/68 shadow-[0_10px_18px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.14)] hover:border-white/16 hover:bg-[linear-gradient(180deg,rgba(118,124,134,0.38),rgba(60,64,72,0.34))] hover:text-white/86",
       )}
       aria-pressed={isActive}
       aria-label={mode.label}
@@ -10538,7 +10547,12 @@ export function Fab({
       <div
         className={cn(
           "flex h-12 w-full items-center gap-3 px-3 text-sm transition focus-within:border-blue-400/60 focus-within:ring-0 md:h-14",
-          FAB_CREATION_CLOSED_FIELD_CLASS,
+          useContextualCreationSurface
+            ? cn(
+                "rounded-md border bg-zinc-950/35 text-zinc-100 shadow-none",
+                CONTEXTUAL_FIELD_BORDER_CLASS,
+              )
+            : FAB_CREATION_CLOSED_FIELD_CLASS,
         )}
       >
         <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md bg-white/[0.08] text-lg">
@@ -10556,7 +10570,12 @@ export function Fab({
             selectedSkill?.name ??
             (selectedId && skillsLoading ? "Loading skill…" : "Search skills…")
           }
-          className="h-full flex-1 border-none bg-transparent p-0 text-base font-semibold text-white placeholder:text-white/60 focus-visible:ring-0"
+          className={cn(
+            "h-full flex-1 border-none bg-transparent p-0 text-base font-semibold focus-visible:ring-0",
+            useContextualCreationSurface
+              ? "!bg-transparent text-zinc-100 placeholder:text-zinc-600 shadow-none"
+              : "text-white placeholder:text-white/60",
+          )}
         />
         <div
           role="button"
@@ -10574,6 +10593,7 @@ export function Fab({
           }}
           className={cn(
             "flex h-9 w-9 items-center justify-center rounded-md text-white/70 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+            useContextualCreationSurface && "text-zinc-400 hover:text-zinc-200",
             showSkillFilters && "text-white",
           )}
           aria-label="Filter skills"
@@ -11200,6 +11220,10 @@ export function Fab({
     expanded && (isKeyboardVisible || (isMobileViewport && isFabInputFocused));
   const shouldUseDirectCreationModal =
     isDirectCreationOpen && expanded && selected !== null;
+  const useContextualCreationSurface =
+    shouldUseDirectCreationModal &&
+    !editTarget &&
+    (selected === "GOAL" || selected === "PROJECT" || selected === "TASK");
   const shouldUseAttachedFabControls =
     expanded && (isFabKeyboardActiveRaw || isFabKeyboardSettling);
   const shouldUseKeyboardConstrainedFabSizing =
@@ -13633,7 +13657,7 @@ export function Fab({
             placeholder="✦"
             aria-label="Tag icon"
             title="Tag icon"
-            className="h-9 w-10 shrink-0 rounded-md border border-white/10 bg-white/[0.05] px-1 text-center text-[13px] font-medium text-white/82 caret-white outline-none placeholder:text-white/35 selection:bg-zinc-500/40 selection:text-white shadow-[0_0_0_1px_rgba(148,163,184,0.08)] transition-colors focus:border-zinc-500/60 focus:bg-zinc-900/55 focus:ring-0 focus-visible:border-zinc-500/60 focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
+            className="h-9 w-10 shrink-0 rounded-md border border-white/10 bg-white/[0.05] px-1 text-center text-[13px] font-medium text-white/82 caret-white outline-none placeholder:text-white/35 selection:bg-zinc-500/40 selection:text-white shadow-[0_0_0_1px_var(--fab-field-outline,rgba(148,163,184,0.08))] transition-colors focus:border-zinc-500/60 focus:bg-zinc-900/55 focus:ring-0 focus-visible:border-zinc-500/60 focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
           />
         ) : null}
         <Input
@@ -13649,7 +13673,7 @@ export function Fab({
           className={cn(
             "min-w-0 flex-1 border-white/10 bg-black/30 text-white placeholder:text-white/35",
             isFlatSurface &&
-              "rounded-md border-white/10 bg-white/[0.05] caret-white placeholder:text-white/35 selection:bg-zinc-500/40 selection:text-white shadow-[0_0_0_1px_rgba(148,163,184,0.08)] focus:border-zinc-500/60 focus:bg-zinc-900/55 focus:ring-0 focus-visible:border-zinc-500/60 focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:shadow-none",
+              "rounded-md border-white/10 bg-white/[0.05] caret-white placeholder:text-white/35 selection:bg-zinc-500/40 selection:text-white shadow-[0_0_0_1px_var(--fab-field-outline,rgba(148,163,184,0.08))] focus:border-zinc-500/60 focus:bg-zinc-900/55 focus:ring-0 focus-visible:border-zinc-500/60 focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:shadow-none",
             density === "compact"
               ? "h-9 px-3 text-[13px]"
               : "h-10 px-3.5 text-sm",
@@ -14659,8 +14683,8 @@ export function Fab({
       "flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-left text-xs text-white transition-colors hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25";
     const exactScheduleInputClass = flatDateSections
       ? tightenExactScheduleColumns
-        ? "h-10 w-full min-w-0 max-w-full rounded-md border border-white/10 bg-white/[0.05] px-1.5 text-[10px] text-white placeholder:text-white/35 shadow-[0_0_0_1px_rgba(148,163,184,0.08)] selection:bg-zinc-500/40 selection:text-white focus:border-zinc-400/50 focus-visible:border-zinc-400/50 focus-visible:ring-0 disabled:cursor-not-allowed disabled:border-white/[0.07] disabled:bg-white/[0.025] disabled:text-white/30 sm:px-2 sm:text-[11px]"
-        : "h-10 min-w-0 rounded-md border border-white/10 bg-white/[0.05] px-2 text-[11px] text-white placeholder:text-white/35 shadow-[0_0_0_1px_rgba(148,163,184,0.08)] selection:bg-zinc-500/40 selection:text-white focus:border-zinc-400/50 focus-visible:border-zinc-400/50 focus-visible:ring-0 disabled:cursor-not-allowed disabled:border-white/[0.07] disabled:bg-white/[0.025] disabled:text-white/30"
+        ? "h-10 w-full min-w-0 max-w-full rounded-md border border-white/10 bg-white/[0.05] px-1.5 text-[10px] text-white placeholder:text-white/35 shadow-[0_0_0_1px_var(--fab-field-outline,rgba(148,163,184,0.08))] selection:bg-zinc-500/40 selection:text-white focus:border-zinc-400/50 focus-visible:border-zinc-400/50 focus-visible:ring-0 disabled:cursor-not-allowed disabled:border-white/[0.07] disabled:bg-white/[0.025] disabled:text-white/30 sm:px-2 sm:text-[11px]"
+        : "h-10 min-w-0 rounded-md border border-white/10 bg-white/[0.05] px-2 text-[11px] text-white placeholder:text-white/35 shadow-[0_0_0_1px_var(--fab-field-outline,rgba(148,163,184,0.08))] selection:bg-zinc-500/40 selection:text-white focus:border-zinc-400/50 focus-visible:border-zinc-400/50 focus-visible:ring-0 disabled:cursor-not-allowed disabled:border-white/[0.07] disabled:bg-white/[0.025] disabled:text-white/30"
       : FAB_ADVANCED_INPUT_CLASS;
     const exactScheduleFieldLabelClass = flatDateSections
       ? tightenExactScheduleColumns
@@ -16069,7 +16093,7 @@ export function Fab({
                     type="button"
                     {...draftProjectDurationTapHandlers}
                     ref={draftProjectDurationTriggerRef}
-                    className="flex h-12 w-full items-center justify-center rounded-md border border-white/10 bg-white/[0.05] px-2 text-sm text-white/80 shadow-[0_0_0_1px_rgba(148,163,184,0.08)] transition hover:border-white/20 touch-manipulation md:h-14"
+                    className="flex h-12 w-full items-center justify-center rounded-md border border-white/10 bg-white/[0.05] px-2 text-sm text-white/80 shadow-[0_0_0_1px_var(--fab-field-outline,rgba(148,163,184,0.08))] transition hover:border-white/20 touch-manipulation md:h-14"
                     aria-haspopup="dialog"
                     aria-expanded={showDraftProjectDurationPicker}
                     aria-controls="draft-project-duration-picker"
@@ -16660,7 +16684,7 @@ export function Fab({
                   type="button"
                   {...draftTaskDurationTapHandlers}
                   ref={draftTaskDurationTriggerRef}
-                  className="flex h-12 w-full items-center justify-center rounded-md border border-white/10 bg-white/[0.05] px-2 text-sm text-white/80 shadow-[0_0_0_1px_rgba(148,163,184,0.08)] transition hover:border-white/20 touch-manipulation md:h-14"
+                  className="flex h-12 w-full items-center justify-center rounded-md border border-white/10 bg-white/[0.05] px-2 text-sm text-white/80 shadow-[0_0_0_1px_var(--fab-field-outline,rgba(148,163,184,0.08))] transition hover:border-white/20 touch-manipulation md:h-14"
                   aria-haspopup="dialog"
                   aria-expanded={showDraftTaskDurationPicker}
                   aria-controls="draft-task-duration-picker"
@@ -17115,6 +17139,35 @@ export function Fab({
     );
   };
 
+  const creationTitleClass = cn(
+    "h-12 rounded-md pr-12 text-lg font-extrabold leading-tight placeholder:font-extrabold selection:bg-zinc-500/40 selection:text-white focus-visible:ring-0 md:h-14 md:text-xl",
+    useContextualCreationSurface
+      ? cn(
+          "border !border-white/[0.07] !bg-white/[0.018] text-zinc-100 placeholder:text-zinc-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.025)] focus:!border-white/[0.13] focus-visible:!border-white/[0.13] focus-visible:ring-offset-0",
+        )
+      : "!border-white/10 bg-white/[0.05] focus:!border-zinc-400/50 focus-visible:!border-zinc-400/50",
+  );
+  const creationPriorityClass = useContextualCreationSurface
+    ? cn(
+        "rounded-md border !border-white/[0.07] !bg-white/[0.018] text-zinc-100/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.025)] hover:!bg-white/[0.035] focus:!border-white/[0.13] focus:!ring-0 focus-visible:!ring-0",
+      )
+    : FAB_CREATION_SELECT_TRIGGER_CLASS;
+  const creationEnergyClass = cn(
+    "h-12 w-12 shrink-0 md:h-14 md:w-14",
+    useContextualCreationSurface &&
+      "border-zinc-700/40 bg-zinc-800/35 hover:bg-zinc-800/55",
+  );
+
+  const linkedCreationClass = useContextualCreationSurface
+    ? "text-zinc-200/90 hover:text-white"
+    : "text-white/80 hover:text-zinc-200";
+  const unlinkedCreationClass = cn(
+    "animate-[goalLinkPulse_4.4s_ease-in-out_infinite]",
+    useContextualCreationSurface
+      ? "text-zinc-400/85 hover:text-zinc-300"
+      : "text-red-400/80 drop-shadow-[0_0_4px_rgba(248,113,113,0.15)]",
+  );
+
   const renderPrimaryPage = () => (
     <div
       className={cn(
@@ -17129,7 +17182,10 @@ export function Fab({
           ) : (
             <motion.div
               key={`fab-creation-${selected ?? "none"}`}
-              className="relative col-start-1 row-start-1 mt-0 bg-black/80"
+              className={cn(
+                "relative col-start-1 row-start-1 mt-0",
+                !useContextualCreationSurface && "bg-black/80",
+              )}
               aria-label="Expanded placeholder"
               initial={false}
               animate={{ opacity: 1 }}
@@ -17179,8 +17235,8 @@ export function Fab({
                       triggerClassName={cn(
                         "h-auto border-0 bg-transparent p-0 text-xs font-semibold shadow-none underline decoration-dotted underline-offset-4",
                         goalRelationType && goalRelationId
-                          ? "text-white/80 hover:text-zinc-200"
-                          : "text-red-400/80 drop-shadow-[0_0_4px_rgba(248,113,113,0.15)] animate-[goalLinkPulse_4.4s_ease-in-out_infinite]",
+                          ? linkedCreationClass
+                          : unlinkedCreationClass,
                       )}
                       trigger={
                         <span>{selectedGoalRelationLabel}</span>
@@ -17315,7 +17371,7 @@ export function Fab({
                           setGoalName(e.target.value.toUpperCase())
                         }
                         placeholder="Name your GOAL"
-                        className="h-12 rounded-md !border-white/10 bg-white/[0.05] pr-12 text-lg font-extrabold leading-tight placeholder:font-extrabold selection:bg-zinc-500/40 selection:text-white focus:!border-zinc-400/50 focus-visible:!border-zinc-400/50 focus-visible:ring-0 md:h-14 md:text-xl"
+                        className={creationTitleClass}
                       />
                       <button
                         type="button"
@@ -17349,7 +17405,7 @@ export function Fab({
                         value={goalEnergy}
                         onChange={setGoalEnergy}
                         ariaLabel="Goal energy"
-                        className="h-12 w-12 shrink-0 md:h-14 md:w-14"
+                        className={creationEnergyClass}
                       />
                     </div>
                   </div>
@@ -17366,7 +17422,7 @@ export function Fab({
                         }}
                         triggerClassName={cn(
                           "h-12 md:h-14 text-[11px] uppercase tracking-[0.12em]",
-                          FAB_CREATION_SELECT_TRIGGER_CLASS,
+                          creationPriorityClass,
                         )}
                         contentWrapperClassName={cn(
                           FAB_CREATION_SELECT_CONTENT_WRAPPER_CLASS,
@@ -17628,8 +17684,8 @@ export function Fab({
                           className={cn(
                             "h-auto border-0 bg-transparent p-0 text-xs font-semibold shadow-none underline decoration-dotted underline-offset-4",
                             projectGoalId || goalProjectStack
-                              ? "text-white/80 hover:text-zinc-200"
-                              : "text-red-400/80 drop-shadow-[0_0_4px_rgba(248,113,113,0.15)] animate-[goalLinkPulse_4.4s_ease-in-out_infinite]",
+                              ? linkedCreationClass
+                              : unlinkedCreationClass,
                           )}
                         >
                           <span>
@@ -17951,7 +18007,7 @@ export function Fab({
                           setProjectName(e.target.value.toUpperCase())
                         }
                         placeholder="Name your PROJECT"
-                        className="h-12 rounded-md !border-white/10 bg-white/[0.05] pr-12 text-lg font-extrabold leading-tight placeholder:font-extrabold selection:bg-zinc-500/40 selection:text-white focus:!border-zinc-400/50 focus-visible:!border-zinc-400/50 focus-visible:ring-0 md:h-14 md:text-xl"
+                        className={creationTitleClass}
                       />
                       <button
                         type="button"
@@ -17987,7 +18043,7 @@ export function Fab({
                         value={projectEnergy}
                         onChange={setProjectEnergy}
                         ariaLabel="Project energy"
-                        className="h-12 w-12 shrink-0 md:h-14 md:w-14"
+                        className={creationEnergyClass}
                       />
                     </div>
                   </div>
@@ -18004,7 +18060,7 @@ export function Fab({
                         }}
                         triggerClassName={cn(
                           "h-12 text-[11px] uppercase tracking-[0.12em] md:h-14",
-                          FAB_CREATION_SELECT_TRIGGER_CLASS,
+                          creationPriorityClass,
                         )}
                         contentWrapperClassName={cn(
                           FAB_CREATION_SELECT_CONTENT_WRAPPER_CLASS,
@@ -18201,8 +18257,8 @@ export function Fab({
                       triggerClassName={cn(
                         "h-auto border-0 bg-transparent p-0 text-xs font-semibold shadow-none underline decoration-dotted underline-offset-4",
                         taskProjectId || projectTaskStack
-                          ? "text-white/80 hover:text-zinc-200"
-                          : "text-red-400/80 drop-shadow-[0_0_4px_rgba(248,113,113,0.15)] animate-[goalLinkPulse_4.4s_ease-in-out_infinite]",
+                          ? linkedCreationClass
+                          : unlinkedCreationClass,
                       )}
                       trigger={
                         <span>
@@ -18393,7 +18449,7 @@ export function Fab({
                           setTaskName(e.target.value.toUpperCase())
                         }
                         placeholder="Name your TASK"
-                        className="h-12 rounded-md !border-white/10 bg-white/[0.05] pr-12 text-lg font-extrabold leading-tight placeholder:font-extrabold selection:bg-zinc-500/40 selection:text-white focus:!border-zinc-400/50 focus-visible:!border-zinc-400/50 focus-visible:ring-0 md:h-14 md:text-xl"
+                        className={creationTitleClass}
                       />
                       <button
                         type="button"
@@ -18427,7 +18483,7 @@ export function Fab({
                         value={taskEnergy}
                         onChange={setTaskEnergy}
                         ariaLabel="Task energy"
-                        className="h-12 w-12 shrink-0 md:h-14 md:w-14"
+                        className={creationEnergyClass}
                       />
                     </div>
                   </div>
@@ -18444,7 +18500,7 @@ export function Fab({
                         }}
                         triggerClassName={cn(
                           "h-12 text-[11px] uppercase tracking-[0.12em] md:h-14",
-                          FAB_CREATION_SELECT_TRIGGER_CLASS,
+                          creationPriorityClass,
                         )}
                         contentWrapperClassName={cn(
                           FAB_CREATION_SELECT_CONTENT_WRAPPER_CLASS,
@@ -27256,7 +27312,12 @@ export function Fab({
       data-fab-keyboard-controls
       data-fab-overlay
       data-fab-swipe-ignore="true"
-      className="relative z-10 mt-auto flex flex-[0_0_auto] flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-black/20 px-4 py-3 backdrop-blur-sm sm:px-5"
+      className={cn(
+        "relative z-10 mt-auto flex flex-[0_0_auto] flex-wrap items-center justify-between gap-3 border-t px-4 py-3 sm:px-5",
+        useContextualCreationSurface
+          ? "border-white/[0.055] bg-[#141416]/94 shadow-[0_-18px_34px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.035)] backdrop-blur-xl"
+          : "border-white/10 bg-black/20 backdrop-blur-sm",
+      )}
       onPointerDown={(event) => event.stopPropagation()}
       onTouchStart={(event) => event.stopPropagation()}
     >
@@ -27275,6 +27336,7 @@ export function Fab({
                   mode={mode}
                   isActive={isActive}
                   onSelect={setActiveCreationMode}
+                  contextual={useContextualCreationSurface}
                   compact={useCompactCreationModeButtons}
                 />
               );
@@ -33396,6 +33458,8 @@ export function Fab({
                     expanded
                       ? "bg-[var(--surface-elevated)]"
                       : "bg-gradient-to-b from-zinc-500 via-zinc-600 to-zinc-700",
+                    useContextualCreationSurface &&
+                      "border-zinc-800/65 bg-[#151517]/98 text-zinc-100 shadow-[0_-28px_80px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-2xl [--fab-field-outline:transparent]",
                     isPopupFabNexusPage && "bg-black",
                     expanded &&
                       (shouldUseCenteredEditModal ||
@@ -33437,12 +33501,16 @@ export function Fab({
                   style={{
                     boxShadow: isCompletedFabDrawer
                       ? "0 22px 38px rgba(0,0,0,0.34),0 9px 18px rgba(3,83,45,0.22),inset 0 1px 0 rgba(255,255,255,0.045),inset 0 -2px 8px rgba(0,0,0,0.11),inset 0 0 0 1px rgba(0,0,0,0.08)"
-                      : MENU_BOX_SHADOW,
+                      : useContextualCreationSurface
+                        ? undefined
+                        : MENU_BOX_SHADOW,
                     borderColor: isCompletedFabDrawer
                       ? "transparent"
-                      : isBlendingGradient
-                        ? blendedBorderColor
-                        : staticBorderColor,
+                      : useContextualCreationSurface
+                        ? undefined
+                        : isBlendingGradient
+                          ? blendedBorderColor
+                          : staticBorderColor,
                     backgroundImage: isCompletedFabDrawer
                       ? "linear-gradient(155deg,rgba(34,197,94,0.94) 0%,rgba(22,163,74,0.97) 48%,rgba(21,128,61,0.98) 100%)"
                       : isPopupFabNexusPage
@@ -33577,13 +33645,12 @@ export function Fab({
                         shouldUseContentSizedFabStage ? "" : "h-full",
                       )}
                       style={{
-                        backgroundImage: isBlendingGradient
-                          ? isPopupFabNexusPage
+                        backgroundImage:
+                          useContextualCreationSurface || isPopupFabNexusPage
                             ? "none"
-                            : blendedBackgroundImage
-                          : isPopupFabNexusPage
-                            ? "none"
-                            : staticBackgroundImage,
+                            : isBlendingGradient
+                              ? blendedBackgroundImage
+                              : staticBackgroundImage,
                         backgroundColor: isPopupFabNexusPage
                           ? "rgba(0,0,0,0.98)"
                           : undefined,

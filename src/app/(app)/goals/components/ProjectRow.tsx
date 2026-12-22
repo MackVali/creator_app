@@ -1,5 +1,6 @@
 "use client";
 
+import { DETAIL_ROW_EMOJI_CLASS } from "@/components/ui/detail-row-styles";
 import { GoalReveal } from "./GoalReveal";
 import type React from "react";
 import { motion, useReducedMotion } from "framer-motion";
@@ -898,10 +899,10 @@ export function ProjectRow({
   const overlayGlowClass = isCompleted
     ? "bg-[radial-gradient(120%_70%_at_50%_0%,rgba(52,211,153,0.35),transparent_55%)]"
     : "bg-[radial-gradient(120%_70%_at_50%_0%,rgba(255,255,255,0.10),transparent_60%)]";
-  const cardSurfaceClass = isCompleted
-    ? focusPomoCompleteSurfaceClass
-    : isCompactNested
-      ? "border-white/8 bg-[linear-gradient(180deg,rgba(66,66,66,0.18)_0%,rgba(28,28,28,0.74)_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:border-white/18 hover:bg-white/[0.04]"
+  const cardSurfaceClass = isCompactNested
+    ? "border-transparent bg-transparent shadow-none hover:bg-white/[0.035] active:bg-white/[0.05]"
+    : isCompleted
+      ? focusPomoCompleteSurfaceClass
       : "border-white/8 bg-[linear-gradient(180deg,rgba(66,66,66,0.22)_0%,rgba(46,46,46,0.4)_22%,rgba(28,28,28,0.92)_100%)] ring-1 ring-white/8 shadow-[inset_2px_0_0_rgba(255,255,255,0.08),inset_0_1px_0_rgba(255,255,255,0.03),inset_0_-10px_16px_rgba(0,0,0,0.14)]";
   const metaPillClass = isCompleted
     ? isCompactNested
@@ -976,11 +977,11 @@ export function ProjectRow({
               }`}
             >
               <div
-                className={`flex shrink-0 items-center justify-center border font-semibold leading-none ${
+                className={
                   isCompactNested
-                    ? "h-5 w-5 rounded-md text-[9px] sm:h-[22px] sm:w-[22px] sm:text-[10px]"
-                    : "h-7 w-7 text-[10px] sm:h-8 sm:w-8 sm:text-[11px]"
-                } ${identityClass}`}
+                    ? DETAIL_ROW_EMOJI_CLASS
+                    : `flex shrink-0 items-center justify-center border font-semibold leading-none h-7 w-7 text-[10px] sm:h-8 sm:w-8 sm:text-[11px] ${identityClass}`
+                }
               >
                 {displayEmoji}
               </div>
@@ -1084,7 +1085,7 @@ export function ProjectRow({
           <GoalReveal open={open}>
             <div
               id={`project-${project.id}`}
-              className={`relative mt-1 overflow-hidden border-0 bg-black/[0.12] py-1 pl-2.5 pr-0 sm:mt-1.5 sm:py-1.5 sm:pl-3 ${
+              className={`relative mt-1 overflow-hidden border-0 bg-transparent py-1 pl-2.5 pr-0 sm:mt-1.5 sm:py-1.5 sm:pl-3 ${
                 !hasTasks ? "min-h-[42px] pb-2 sm:min-h-[44px] sm:pb-2" : ""
               } ${
                 isCompleted
@@ -1307,7 +1308,11 @@ export function ProjectTasksList({
                     ? "min-h-[29px] gap-1.5 rounded-[5px] px-1.5 py-0.5 leading-none"
                     : "gap-1.5 rounded-lg px-1.5 py-1.5 leading-4 sm:gap-2 sm:px-2.5 sm:py-2"
                 } ${
-                  taskCompleted ? completedTaskRowClass : incompleteTaskRowClass
+                  compact
+                    ? `border-transparent bg-transparent shadow-none hover:bg-white/[0.035] active:bg-white/[0.05] ${taskCompleted ? "text-white" : "text-white/78"}`
+                    : taskCompleted
+                      ? completedTaskRowClass
+                      : incompleteTaskRowClass
                 }`}
                 onPointerDown={onTaskPointerDown}
                 onPointerUp={(event) => onTaskPointerUp(event, task)}
