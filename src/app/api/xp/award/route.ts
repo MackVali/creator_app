@@ -793,6 +793,19 @@ export async function POST(request: NextRequest) {
     let deduped = false;
     let eventsToInsert = events;
 
+    // Both are independent reads against the pre-insert state. Start them
+    // together rather than adding a network round trip to every XP reward.
+    // Keep progress errors deferred until we know an award will be inserted,
+    // so a duplicate can still return without requiring skill progress.
+    const preAwardProgressResult = loadSkillProgressForSurge(
+      db,
+      user.id,
+      surgeSkillId
+    ).then(
+      (progress) => ({ ok: true as const, progress }),
+      (error: unknown) => ({ ok: false as const, error })
+    );
+
     if (dedupeCandidates.length > 0) {
       const { data: existing, error: selectError } = await db
         .from("xp_events")
@@ -839,11 +852,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, deduped, inserted: 0 });
     }
 
-    const preAwardSkillProgress = await loadSkillProgressForSurge(
-      db,
-      user.id,
-      surgeSkillId
-    );
+    const preAwardProgress = await preAwardProgressResult;
+    if (!preAwardProgress.ok) throw preAwardProgress.error;
+    const preAwardSkillProgress = preAwardProgress.progress;
 
     const { data, error } = await db
       .from("xp_events")
