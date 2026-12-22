@@ -195,6 +195,43 @@ describe("POST /api/xp/award Area attribution", () => {
     expect(awardKeys(state.insertedXpEvents)).toEqual(["task:1:area:area-explicit"]);
   });
 
+  it("starts the uniqueness read while the pre-award skill snapshot is pending", async () => {
+    const { client, state } = createClient({
+      skills: [{ id: "skill-1", user_id: "user-1", name: "Writing", icon: null }],
+      skill_progress: [{ skill_id: "skill-1", user_id: "user-1", level: 1, prestige: 0, xp_into_level: 5 }],
+    });
+    const originalFrom = client.from.getMockImplementation()!;
+    let releaseProgress!: () => void;
+    const progressGate = new Promise<void>((resolve) => { releaseProgress = resolve; });
+    let progressReads = 0;
+    client.from.mockImplementation((table) => {
+      const query = originalFrom(table);
+      if (table === "skill_progress" && progressReads++ === 0) {
+        const read = query.maybeSingle;
+        query.maybeSingle = async () => {
+          await progressGate;
+          return read();
+        };
+      }
+      return query;
+    });
+    createSupabaseServerClientMock.mockResolvedValue(client);
+    const pendingAward = award({ kind: "task", awardKeyBase: "task:parallel", skillIds: ["skill-1"] });
+    try {
+      await vi.waitFor(() => {
+        expect(client.from).toHaveBeenCalledWith("skill_progress");
+        expect(client.from).toHaveBeenCalledWith("xp_events");
+      });
+      expect(state.insertedXpEvents).toHaveLength(0);
+    } finally {
+      releaseProgress();
+    }
+    const response = await pendingAward;
+    expect(response.status).toBe(200);
+    expect(awardKeys(state.insertedXpEvents)).toContain("task:parallel:skill:skill-1");
+    expect(progressReads).toBe(2);
+  });
+
   it("derives Area XP from user-scoped Skill relationships", async () => {
     const { client, state } = createClient({
       skills: [{ id: "skill-1", user_id: "user-1", name: "Writing", icon: null }],
