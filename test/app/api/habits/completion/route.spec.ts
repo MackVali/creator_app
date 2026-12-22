@@ -70,6 +70,24 @@ describe("POST /api/habits/completion", () => {
     refreshHabitStreakMock.mockResolvedValue(undefined);
   });
 
+  it("refreshes the streak without waiting for the completion ledger write", async () => {
+    mockSupabase();
+    let releaseLedger!: () => void;
+    const ledgerGate = new Promise<void>((resolve) => { releaseLedger = resolve; });
+    ensureCompletionEventMock.mockImplementationOnce(async () => {
+      await ledgerGate;
+      return { id: "completion-1", completionKey: "habit:2026-07-22" };
+    });
+    const pending = POST(buildRequest("2026-07-22T09:00:00.000Z") as never);
+    try {
+      await vi.waitFor(() => expect(refreshHabitStreakMock).toHaveBeenCalledTimes(1));
+      expect(ensureCompletionEventMock).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseLedger();
+    }
+    expect((await pending).status).toBe(200);
+  });
+
   it("passes the CREATOR 4 AM completion day into the lifecycle rpc", async () => {
     const { rpc } = mockSupabase();
 
