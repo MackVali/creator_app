@@ -37,7 +37,10 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LazyFab } from "@/components/ui/LazyFab";
 import { useFabCreation } from "@/components/ui/FabCreationContext";
-import type { FabEditTarget } from "@/components/ui/Fab";
+import type {
+  FabEditTarget,
+  CreatorEntitySavedEventDetail,
+} from "@/components/ui/Fab";
 import { useToast, useToastHelpers } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import {
@@ -3739,6 +3742,7 @@ export function MonumentGoalsList({
           campaignId?: string | null;
           goalId?: string | null;
           projectId?: string | null;
+          createdProject?: CreatorEntitySavedEventDetail["createdProject"];
           preserveDrawer?: {
             type?: string;
             id?: string;
@@ -3884,6 +3888,101 @@ export function MonumentGoalsList({
             roadmapOpenGoal?.id === detail.goalId ? roadmapOpenGoal : undefined;
           const fallback = renderedGoal ?? renderedRoadmapGoal;
           if (fallback) {
+            const savedProject = detail.createdProject;
+            const projectId = detail.entityId;
+            const goalId = detail.goalId;
+
+            if (savedProject && projectId) {
+              const stage = savedProject.stage ?? "BUILD";
+              const energyCode = normalizeEnergyCode(
+                extractLookupName(savedProject.energy)
+              );
+              const priorityCode = normalizePriorityCode(
+                extractLookupName(savedProject.priority)
+              );
+
+              const taskSkillIds = savedProject.tasks
+                .map((task) => task.skillId)
+                .filter((id): id is string => Boolean(id));
+
+              const emoji = resolveProjectEmoji(
+                savedProject.skillIds,
+                taskSkillIds,
+                new Map<string, string | null>(),
+                monumentEmoji
+              );
+
+              const tasks: Task[] = savedProject.tasks.map((task) => ({
+                ...task,
+                completedAt: null,
+                energyCode: normalizeEnergyCode(task.energyCode),
+                skillIcon: emoji ?? monumentEmoji ?? null,
+                isNew: false,
+              }));
+
+              const project: Project = {
+                id: projectId,
+                name: savedProject.name,
+                status: projectStageToStatus(stage),
+                progress: isProjectStageComplete(stage) ? 100 : 0,
+                stage,
+                energy: mapEnergy(energyCode),
+                energyCode,
+                priorityCode,
+                dueDate: savedProject.dueDate ?? undefined,
+                durationMinutes: savedProject.durationMinutes,
+                skillIds: savedProject.skillIds,
+                emoji,
+                tasks,
+                globalRank: null,
+                isNew: false,
+                weight: projectWeight(
+                  toSchedulerProject({
+                    id: projectId,
+                    priorityCode: savedProject.priority ?? undefined,
+                    stage,
+                    dueDate: savedProject.dueDate ?? undefined,
+                  }),
+                  tasks.reduce(
+                    (sum, task) => sum + taskWeight(toSchedulerTask(task)),
+                    0
+                  )
+                ),
+              };
+
+              const insertSavedProject = (goal: Goal): Goal => {
+                if (
+                  goal.id !== goalId ||
+                  goal.projects.some((item) => item.id === projectId)
+                ) {
+                  return goal;
+                }
+
+                const projects = [...goal.projects, project];
+
+                return {
+                  ...goal,
+                  projects,
+                  skills: Array.from(new Set([
+                    ...(goal.skills ?? []),
+                    ...savedProject.skillIds,
+                    ...taskSkillIds,
+                  ])),
+                  progress: goal.status === "COMPLETED" ? 100 :
+                    Math.round(
+                      projects.reduce((sum, item) => sum + item.progress, 0) /
+                      projects.length
+                    ),
+                };
+              };
+
+              setGoals((current) => current.map(insertSavedProject));
+              setRoadmapOpenGoal((current) =>
+                current ? insertSavedProject(current) : current
+              );
+            }
+
+            // Reconcile authoritative data without delaying the new row.
             void refreshRenderedGoal(
               detail.goalId,
               fallback,
@@ -3939,6 +4038,7 @@ export function MonumentGoalsList({
   }, [
     goals,
     isGoalLinkedToCurrentSource,
+    monumentEmoji,
     refreshRenderedGoal,
     refreshSourceHierarchy,
     roadmapOpenGoal,

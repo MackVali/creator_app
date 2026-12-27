@@ -6,7 +6,7 @@ const config: CapacitorConfig = {
   webDir: '.next',
   backgroundColor: '#050505',
   server: {
-    url: 'https://trycreator.app',
+    url: 'https://creator-app-mu.vercel.app',
     cleartext: false
   }
 };
