@@ -697,6 +697,17 @@ export function GlobalPriorityRoadmap({
     GlobalPriorityRoadmapItem[] | null
   >(null);
   const lastPriorityDragHapticTargetRef = useRef<string | null>(null);
+  const dragPreviewRef = useRef<GlobalPriorityRoadmapItem[] | null>(null);
+  const dragFrameRef = useRef<number | null>(null);
+
+  const cancelDragPreviewFrame = useCallback(() => {
+    if (dragFrameRef.current !== null) {
+      window.cancelAnimationFrame(dragFrameRef.current);
+      dragFrameRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelDragPreviewFrame, [cancelDragPreviewFrame]);
   const {
     start: startEdgeAutoscroll,
     stop: stopEdgeAutoscroll,
@@ -761,6 +772,8 @@ export function GlobalPriorityRoadmap({
       if (!activeData?.item) return;
 
       setActivePriorityItem(activeData.item);
+      cancelDragPreviewFrame();
+      dragPreviewRef.current = items;
       setPreviewPriorityItems(items);
       lastPriorityDragHapticTargetRef.current = getGlobalPriorityItemPositionKey(
         items,
@@ -768,60 +781,77 @@ export function GlobalPriorityRoadmap({
       );
       startEdgeAutoscroll(event.activatorEvent);
     },
-    [isDragDisabled, items, startEdgeAutoscroll]
+    [isDragDisabled, items, startEdgeAutoscroll, cancelDragPreviewFrame]
   );
   const handleDragOver = useCallback(
     (event: DragOverEvent) => {
       if (isDragDisabled) return;
+
+      cancelDragPreviewFrame();
+
       const { active, over } = event;
-      if (!over) return;
+      if (!over || active.id === over.id) return;
 
       const activeData = active.data.current as
         | { item?: GlobalPriorityRoadmapItem }
         | undefined;
+
       const draggedItem = activeData?.item;
       if (!draggedItem) return;
 
       const overData = over.data.current as
         | { bucket?: PriorityBucketId; item?: GlobalPriorityRoadmapItem }
         | undefined;
+
       const overBucket =
         overData?.bucket ??
         overData?.item?.priority ??
         parseGlobalPriorityBucketId(String(over.id));
+
       if (!overBucket) return;
 
-      setPreviewPriorityItems((currentPreviewItems) => {
-        const previousItems = currentPreviewItems ?? items;
-        const nextPreviewItems = moveGlobalPriorityItem(
+      const overItem = overData?.item;
+
+      dragFrameRef.current = window.requestAnimationFrame(() => {
+        dragFrameRef.current = null;
+
+        const previousItems = dragPreviewRef.current;
+        if (!previousItems) return;
+
+        const nextItems = moveGlobalPriorityItem(
           previousItems,
           draggedItem,
           overBucket,
-          overData?.item
+          overItem
         );
-        const nextTargetKey = getGlobalPriorityItemPositionKey(
-          nextPreviewItems,
+
+        if (globalPriorityOrdersMatch(previousItems, nextItems)) return;
+
+        dragPreviewRef.current = nextItems;
+        setPreviewPriorityItems(nextItems);
+
+        const targetKey = getGlobalPriorityItemPositionKey(
+          nextItems,
           draggedItem
         );
+
         if (
           appearance === "priorityEditor" &&
-          nextTargetKey &&
-          nextTargetKey !== lastPriorityDragHapticTargetRef.current
+          targetKey &&
+          targetKey !== lastPriorityDragHapticTargetRef.current
         ) {
-          lastPriorityDragHapticTargetRef.current = nextTargetKey;
+          lastPriorityDragHapticTargetRef.current = targetKey;
           void hapticSoftTick();
         }
-
-        return globalPriorityOrdersMatch(previousItems, nextPreviewItems)
-          ? currentPreviewItems
-          : nextPreviewItems;
       });
     },
-    [appearance, isDragDisabled, items]
+    [appearance, isDragDisabled, cancelDragPreviewFrame]
   );
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
-      const previewItemsOnDrop = previewPriorityItems;
+      cancelDragPreviewFrame();
+      const previewItemsOnDrop = dragPreviewRef.current;
+      dragPreviewRef.current = null;
       setActivePriorityItem(null);
       setPreviewPriorityItems(null);
       lastPriorityDragHapticTargetRef.current = null;
@@ -834,16 +864,18 @@ export function GlobalPriorityRoadmap({
       isDragDisabled,
       isFiltered,
       onDragEnd,
-      previewPriorityItems,
+      cancelDragPreviewFrame,
       stopEdgeAutoscroll,
     ]
   );
   const handleDragCancel = useCallback(() => {
+    cancelDragPreviewFrame();
+    dragPreviewRef.current = null;
     setActivePriorityItem(null);
     setPreviewPriorityItems(null);
     lastPriorityDragHapticTargetRef.current = null;
     stopEdgeAutoscroll();
-  }, [stopEdgeAutoscroll]);
+  }, [stopEdgeAutoscroll, cancelDragPreviewFrame]);
   const handleDefaultGoalLongPressEdit = useCallback(
     (
       goal: Pick<GlobalPriorityRoadmapItem | RoadmapPriorityGoal, "id" | "name"> & {

@@ -576,7 +576,7 @@ type FabTaskEditRow = {
 type FabTagRelationRow = {
   tag_id: string | null;
 };
-type CreatorEntitySavedEventDetail = {
+export type CreatorEntitySavedEventDetail = {
   entityType: CreationType;
   entityId: string;
   action: "created" | "updated" | "deleted";
@@ -588,6 +588,23 @@ type CreatorEntitySavedEventDetail = {
   projectId?: string | null;
   routineId?: string | null;
   preserveDrawer?: FabCreationRequest["preserveDrawer"];
+  createdProject?: {
+    name: string;
+    priority: string | null;
+    energy: string | null;
+    stage: string | null;
+    durationMinutes: number | null;
+    dueDate: string | null;
+    skillIds: string[];
+    tasks: {
+      id: string;
+      name: string;
+      stage: string;
+      skillId: string | null;
+      priorityCode: string | null;
+      energyCode: string | null;
+    }[];
+  };
 };
 type FabGoalDeleteConfirmTarget = {
   entityType: "GOAL" | "TASK";
@@ -24451,6 +24468,9 @@ export function Fab({
         let createdCampaignId: string | null = null;
         let createdGoalId: string | null = null;
         let createdProjectId: string | null = null;
+        const createdProjectTasks: NonNullable<
+          CreatorEntitySavedEventDetail["createdProject"]
+        >["tasks"] = [];
         let createdRoutineId: string | null = null;
         let tagAttachmentFailed = false;
         let childDraftFailureMessage: string | null = null;
@@ -25947,6 +25967,16 @@ export function Fab({
               }
               const childTaskId =
                 typeof childTaskData?.id === "string" ? childTaskData.id : null;
+              if (childTaskId) {
+                createdProjectTasks.push({
+                  id: childTaskId,
+                  name: draftTask.name,
+                  stage: draftTask.stage,
+                  skillId: draftTask.skillId || null,
+                  priorityCode: draftTask.priority ?? null,
+                  energyCode: draftTask.energy ?? null,
+                });
+              }
               if (childTaskId && draftTask.tagIds?.length) {
                 try {
                   await attachSelectedTagsToEntity({
@@ -26062,6 +26092,20 @@ export function Fab({
             goalId: createdGoalId,
             projectId: createdProjectId,
             routineId: createdRoutineId,
+            createdProject: createdType === "PROJECT" ? {
+              name: trimmedName,
+              priority: projectPriority ?? null,
+              energy: projectEnergy ?? null,
+              stage: projectStage ?? null,
+              durationMinutes:
+                typeof projectDuration === "number" &&
+                Number.isFinite(projectDuration)
+                  ? projectDuration
+                  : normalizedProjectDuration || null,
+              dueDate: projectDue || null,
+              skillIds: [...projectSkillIds],
+              tasks: createdProjectTasks,
+            } : undefined,
             preserveDrawer:
               activeCreationRequest?.type === createdType
                 ? activeCreationRequest.preserveDrawer

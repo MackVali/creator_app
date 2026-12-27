@@ -11,4 +11,4 @@ jobs:
         run: |
           curl --fail --show-error --silent \
             -H "Authorization: Bearer ${{ secrets.SCHEDULER_CRON_SECRET }}" \
-            "https://trycreator.app/api/scheduler/cron/run"
+            "https://creator-app-mu.vercel.app/api/scheduler/cron/run"
