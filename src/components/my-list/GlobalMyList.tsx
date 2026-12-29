@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/components/auth/AuthProvider";
+import { useFabCreation } from "@/components/ui/FabCreationContext";
 import {
   MyListSheet,
   isMyListTaskComplete,
@@ -408,6 +409,7 @@ export function GlobalMyList({
   enableScheduleTimelineDrag?: boolean;
 }) {
   const { user, ready } = useAuth();
+  const fabCreation = useFabCreation();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [tasks, setTasks] = useState<TaskLite[]>([]);
@@ -2032,6 +2034,8 @@ export function GlobalMyList({
       onCompletePinnedGoal={handleCompletePinnedGoal}
       onUpdatePinnedSourceMetadata={handleUpdatePinnedSourceMetadata}
       onReorderPinnedSourceRows={handleReorderPinnedSourceRows}
+      onAddPinnedProject={fabCreation?.requestProjectCreation}
+      onAddPinnedTask={fabCreation?.requestTaskCreation}
       onRemoveTask={handleRemoveTask}
       onToggleTask={handleToggleTask}
       onTaskSkillSelect={handleTaskSkillSelect}

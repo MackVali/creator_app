@@ -1727,6 +1727,8 @@ export function MyListSheet({
   onCompletePinnedGoal,
   onUpdatePinnedSourceMetadata,
   onReorderPinnedSourceRows,
+  onAddPinnedProject,
+  onAddPinnedTask,
   onToggleTask,
   onTaskSkillSelect,
 }: {
@@ -1774,6 +1776,12 @@ export function MyListSheet({
     },
   ) => void;
   onReorderPinnedSourceRows?: (rows: MyListPinnedSourceRow[]) => void;
+  onAddPinnedProject?: (goalId: string, originRect: DOMRect) => void;
+  onAddPinnedTask?: (
+    projectId: string,
+    goalId: string | null,
+    originRect: DOMRect,
+  ) => void;
   onToggleTask: (
     taskId: string,
     sourceRect: CreatorXpBurstRect | null,
@@ -6405,6 +6413,32 @@ export function MyListSheet({
     );
   }
 
+  function renderPinnedAddButton(
+    label: "Add project" | "Add task",
+    onAdd: (originRect: DOMRect) => void,
+  ) {
+    return (
+        <button
+          type="button"
+          tabIndex={open ? 0 : -1}
+          onPointerDown={stopMyListCheckboxInteraction}
+          onTouchStart={stopMyListCheckboxInteraction}
+          onMouseDown={stopMyListCheckboxInteraction}
+          onClick={(event) => {
+            event.preventDefault();
+            stopMyListCheckboxInteraction(event);
+            onAdd(event.currentTarget.getBoundingClientRect());
+          }}
+          className="ml-auto inline-flex min-h-6 w-fit items-center justify-end gap-2 rounded-md bg-transparent text-[12px] font-medium leading-none text-white/42 transition hover:text-white/68 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/18"
+        >
+          <span>{label}</span>
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/18 bg-transparent">
+            <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+          </span>
+        </button>
+    );
+  }
+
   function renderGoalChildren(goal: MyListPinnedGoalRow, completed: boolean) {
     const tasksByProject = new Map(
       goal.projects.map((project) => [project.id, [] as MyListPinnedSourceRow[]]),
@@ -6415,16 +6449,11 @@ export function MyListSheet({
       if (tasks) tasks.push(task);
       else children.push(task);
     }
-    return children.length ? (
-      renderChildren(`GOAL:${goal.id}`, children, completed, {
-        kind: "goal",
-        tasksByProject,
-      })
-    ) : (
-      <div className="py-1.5 pl-11 text-[0.68rem] text-white/34">
-        No linked items.
-      </div>
-    );
+    return renderChildren(`GOAL:${goal.id}`, children, completed, {
+      kind: "goal",
+      goalId: goal.id,
+      tasksByProject,
+    });
   }
 
   function renderChildren(
@@ -6432,8 +6461,16 @@ export function MyListSheet({
     children: MyListPinnedSourceRow[],
     parentDone: boolean,
     parent:
-      | { kind: "goal"; tasksByProject: Map<string, MyListPinnedSourceRow[]> }
-      | { kind: "nestedProject" | "standaloneProject" },
+      | {
+          kind: "goal";
+          goalId: string;
+          tasksByProject: Map<string, MyListPinnedSourceRow[]>;
+        }
+      | {
+          kind: "nestedProject" | "standaloneProject";
+          projectId: string;
+          goalId: string | null;
+        },
   ): ReactNode {
     const tasksByProject =
       parent.kind === "goal" ? parent.tasksByProject : undefined;
@@ -6596,38 +6633,72 @@ export function MyListSheet({
               {descendant.title}
             </span>
             {isNestedProject &&
-              projectTasks.length > 0 &&
+              (projectTasks.length > 0 || Boolean(onAddPinnedTask)) &&
               renderProjectToggle(descendant, projectKey)}
           </div>
           {isNestedProject &&
             expandedPinnedProjectIds.has(projectKey) &&
             renderChildren(projectKey, projectTasks, done, {
               kind: "nestedProject",
+              projectId: descendant.id,
+              goalId: parent.goalId,
             })}
         </Fragment>
       );
     };
+    const showCompletedToggle = completed.length > 0 && !parentDone;
+
+    const addButton = parent.kind === "goal"
+      ? onAddPinnedProject &&
+        renderPinnedAddButton("Add project", (originRect) =>
+          onAddPinnedProject(parent.goalId, originRect),
+        )
+      : onAddPinnedTask &&
+        renderPinnedAddButton("Add task", (originRect) =>
+          onAddPinnedTask(parent.projectId, parent.goalId, originRect),
+        );
+
     return (
       <>
+        {parent.kind === "goal" && children.length === 0 && (
+          <div className="py-1.5 pl-11 text-[0.68rem] text-white/34">
+            No linked items.
+          </div>
+        )}
         {active.map(renderRow)}
-        {completed.length > 0 && !parentDone && (
-          <button
-            type="button"
-            className={COMPLETED_TOGGLE_CLASS}
-            aria-expanded={expanded}
-            tabIndex={open ? 0 : -1}
-            onClick={(event) => {
-              event.stopPropagation();
-              setExpandedCompletedParents((current) => {
-                const next = new Set(current);
-                if (expanded) next.delete(parentKey);
-                else next.add(parentKey);
-                return next;
-              });
-            }}
-          >
-            {expanded ? "Hide completed" : "Show completed"}
-          </button>
+        {(showCompletedToggle || addButton) && (
+          <div className={clsx(
+            "flex w-full items-center justify-between gap-3 py-1 pr-1.5",
+            parent.kind === "nestedProject" ? "pl-11" : "pl-7",
+          )}>
+            {showCompletedToggle && (
+              <button
+                type="button"
+                className="inline-flex min-h-6 items-center gap-1 rounded-md text-left text-xs font-medium text-white/45 transition hover:text-white/65 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/15"
+                aria-expanded={expanded}
+                tabIndex={open ? 0 : -1}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setExpandedCompletedParents((current) => {
+                    const next = new Set(current);
+                    if (expanded) next.delete(parentKey);
+                    else next.add(parentKey);
+                    return next;
+                  });
+                }}
+              >
+                <span>{expanded ? "Hide completed" : "Show completed"}</span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={clsx(
+                    "h-3.5 w-3.5 transition-transform",
+                    expanded && "rotate-180",
+                  )}
+                />
+              </button>
+            )}
+            {addButton}
+          </div>
         )}
         {(parentDone || expanded) && completed.map(renderRow)}
       </>
@@ -7995,7 +8066,9 @@ export function MyListSheet({
                                     const isGoalRow = row.sourceType === "GOAL";
 
                                     const projectKey = `PROJECT:${row.id}`;
-                                    const hasTasks = row.sourceType === "PROJECT" && Boolean(row.tasks?.length);
+                                    const canExpandProject =
+                                      row.sourceType === "PROJECT" &&
+                                      (Boolean(row.tasks?.length) || Boolean(onAddPinnedTask));
                                     return (
                                       <>
                                       <div
@@ -8153,7 +8226,7 @@ export function MyListSheet({
                                         >
                                           {title}
                                         </span>
-                                        {hasTasks && renderProjectToggle(row, projectKey)}
+                                        {canExpandProject && renderProjectToggle(row, projectKey)}
                                         <div
                                           className={clsx(
                                             "-mr-1 ml-auto flex shrink-0 items-center justify-end gap-0 transition-opacity duration-150 group-hover/todo-row:pointer-events-auto group-hover/todo-row:w-auto group-hover/todo-row:overflow-visible group-hover/todo-row:opacity-100 group-focus-within/todo-row:pointer-events-auto group-focus-within/todo-row:w-auto group-focus-within/todo-row:overflow-visible group-focus-within/todo-row:opacity-100",
@@ -8280,12 +8353,16 @@ export function MyListSheet({
                                           )}
                                         </div>
                                       </div>
-                                      {hasTasks && expandedPinnedProjectIds.has(projectKey) &&
+                                      {canExpandProject && expandedPinnedProjectIds.has(projectKey) &&
                                         renderChildren(
                                           projectKey,
                                           row.tasks ?? [],
                                           done || isMyListProjectComplete(row),
-                                          { kind: "standaloneProject" },
+                                          {
+                                            kind: "standaloneProject",
+                                            projectId: row.id,
+                                            goalId: row.goalId ?? null,
+                                          },
                                         )}
                                       </>
                                     );
