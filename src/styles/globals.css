@@ -1324,3 +1324,8 @@ body.fab-keyboard-active [data-bottom-nav] [data-tour="fab"] {
       line-clamp: 4;
     }
   }
+
+/* Avoid stacking browser rubber-banding with the app's smaller rebound. */
+html:has([data-page-bounce]) {
+  overscroll-behavior-y: none;
+}
